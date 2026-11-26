@@ -255,6 +255,12 @@ export function makeSupabaseStore(url, anonKey) {
       if (error) throw new Error(/exceeded|too large|size/i.test(error.message) ? 'That file is over 50 MB — export a smaller version and try again.' : error.message);
       return path;
     },
+    // A short-lived link to an uploaded file (to re-make its Story clip in the browser).
+    async publishMediaUrl(path) {
+      const { data, error } = await sb.storage.from('publish-media').createSignedUrl(path, 3600);
+      if (error) throw error;
+      return data.signedUrl;
+    },
     async removePublishMedia(paths) {
       const list = (paths || []).filter(Boolean);
       if (list.length) await sb.storage.from('publish-media').remove(list);

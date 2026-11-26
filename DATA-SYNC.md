@@ -241,6 +241,11 @@ transaction acting as a calendar / full / removed member.
 - **Also post it to my Story** (also_story): after the post is live, the same file is posted as a Story
   (media_type STORIES; its own Story, not a reel-sticker share; Story videos max 60 s). Not for trial
   reels. A Story failure never undoes the post (story_status / story_error on the job).
+- **Story = 15-second preview** (2026-11-26): on Save the browser (src/lib/storyclip.js) cuts 15 s
+  of the reel from "Start at" into a 1080×1920 MP4 (H.264/AAC, MediaRecorder) with plain white
+  "Watch Full Video @serigamahq" over the last 7 s, uploads it as `story_path`; instagram-publish posts
+  that as the Story. Tappable link stickers aren't possible through the API. Instagram accepted the
+  browser-made MP4 (checked with `{"probeStory": "<owner>/probe-*.mp4"}`, which never publishes).
 - Dragging a card moves its queued post; unscheduling or unticking cancels it.
 - TikTok can't be auto-posted publicly until TikTok audits the app.
 

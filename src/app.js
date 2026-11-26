@@ -441,6 +441,7 @@ function App() {
           canAutopost=${isCloud && role !== 'calendar' && !!store.savePublishJob}
           igLinkedIds=${igLinkedIds}
           uploadMedia=${(f) => store.uploadPublishMedia(f)}
+          mediaUrl=${store.publishMediaUrl ? (p) => store.publishMediaUrl(p) : null}
           onSubmit=${saveContent}
           onDelete=${deleteContent}
           onClose=${() => setModal(null)}

@@ -5,6 +5,7 @@ import { PLATFORMS, STATUSES, FORMATS, FUNNELS, PILLAR_SUGGESTIONS } from '../li
 import { toDatetimeLocal, fromDatetimeLocal } from '../lib/date.js';
 import { activeAccountId } from '../lib/account.js';
 import { igCode } from '../lib/reconcile.js';
+import { makeStoryClip, startStoryAudio, canMakeStoryClip, STORY_TEXT, STORY_SECONDS, TEXT_SECONDS } from '../lib/storyclip.js';
 
 // An inspo link as a clickable URL (adds https:// to "vt.tiktok.com/…"), or null.
 const inspoHref = (v) => {
@@ -20,7 +21,7 @@ const usedValues = (contents, key, extra = []) =>
 
 // Add / edit a piece of content. `content` is null when creating; `prefill` seeds a
 // new post (e.g. "Plan a post" from a Content Funnel inspo clip).
-export function ContentModal({ content, contents, allContents, accounts, defaultDate, prefill, canAutopost, igLinkedIds, uploadMedia, onSubmit, onDelete, onClose }) {
+export function ContentModal({ content, contents, allContents, accounts, defaultDate, prefill, canAutopost, igLinkedIds, uploadMedia, mediaUrl, onSubmit, onDelete, onClose }) {
   const c = content || prefill || {};
   const [form, setForm] = useState({
     title: c.title || '',
@@ -59,6 +60,8 @@ export function ContentModal({ content, contents, allContents, accounts, default
     shareToFeed: job ? job.share_to_feed !== false : true,
     trialMode: (job && job.trial) || 'MANUAL',
     story: job ? !!job.also_story : false,
+    storyText: (job && job.story_text) || STORY_TEXT,
+    storyStart: job && job.story_start != null ? String(job.story_start) : '0',
   });
   const setA = (k) => (e) => {
     const t = e.target;
@@ -79,6 +82,14 @@ export function ContentModal({ content, contents, allContents, accounts, default
 
   const submit = async () => {
     if (!form.title.trim()) { setErr('Give the post a title first.'); return; }
+    const wantStory = canAp && igTarget && ap.on && !jobLocked && ap.story && !form.trial;
+    const audio = wantStory ? startStoryAudio() : null;
+    try {
+    await submitInner(wantStory, audio);
+    } finally { if (audio) { try { audio.close(); } catch (e) { /* closed */ } } }
+  };
+
+  const submitInner = async (wantStory, audio) => {
     // A trial reel's link must be its own: if it's the link of a post Instagram already
     // synced, saving would fold the trial into that post (lib/reconcile.js).
     const code = igCode;
@@ -117,15 +128,37 @@ export function ContentModal({ content, contents, allContents, accounts, default
         setBusyText(ap.file ? 'Uploading… (a big video can take a minute)' : 'Saving…');
         const media_path = ap.file ? await uploadMedia(ap.file) : job.media_path;
         const cover_path = !isImage && ap.cover ? await uploadMedia(ap.cover) : (job && !ap.file ? job.cover_path : null);
-        publish = { action: 'save', old: job ? [ap.file ? job.media_path : null, (ap.file || ap.cover) ? job.cover_path : null] : [], job: {
+        // Story: a 15-second 9:16 preview with the "Watch Full Video @…" banner, made here
+        // (re-made when the file, text or start time changes).
+        const storyText = (ap.storyText || '').trim() || STORY_TEXT;
+        const storyStart = Math.max(0, Number(ap.storyStart) || 0);
+        let story_path = null;
+        const oldStory = [];
+        if (wantStory) {
+          const same = job && job.story_path && !ap.file && (job.story_text || STORY_TEXT) === storyText && Number(job.story_start || 0) === storyStart;
+          if (same) story_path = job.story_path;
+          else {
+            if (!isImage && !canMakeStoryClip()) throw new Error('This browser can’t make the 15-second Story clip. Use Chrome on a computer, or Safari on iPhone, or untick the Story option.');
+            setBusyText('Making the 15-second Story clip…');
+            const source = ap.file || (mediaUrl ? await mediaUrl(job.media_path) : null);
+            if (!source) throw new Error('Couldn’t open the uploaded video to make the Story clip. Choose the file again.');
+            const clip = await makeStoryClip(source, { isImage, start: storyStart, text: storyText, audio,
+              onProgress: (p) => setBusyText(`Making the 15-second Story clip… ${Math.round(p * 100)}% (keep this tab open)`) });
+            setBusyText('Uploading the Story clip…');
+            story_path = await uploadMedia(clip);
+            if (job && job.story_path) oldStory.push(job.story_path);
+          }
+        } else if (job && job.story_path) oldStory.push(job.story_path);
+        publish = { action: 'save', old: job ? [ap.file ? job.media_path : null, (ap.file || ap.cover) ? job.cover_path : null, ...oldStory] : [], job: {
           account_id: acct.id, platform: 'instagram', kind: isImage ? 'image' : 'reel', media_path, cover_path,
           caption: ap.caption || '', share_to_feed: !!ap.shareToFeed, trial: form.trial && !isImage ? ap.trialMode : null,
-          also_story: !!ap.story && !form.trial, story_status: null, story_container_id: null, story_media_id: null, story_error: null,
+          also_story: wantStory, story_path, story_text: wantStory ? storyText : null, story_start: wantStory ? storyStart : null,
+          story_status: null, story_container_id: null, story_media_id: null, story_error: null,
           scheduled_at, status: 'queued', container_id: null, media_id: null, error: null, attempts: 0, lock_until: null,
         } };
-      } catch (e) { setErr('Upload failed: ' + ((e && e.message) || e)); setBusy(false); setBusyText(''); return; }
+      } catch (e) { setErr('Couldn’t get it ready: ' + ((e && e.message) || e)); setBusy(false); setBusyText(''); return; }
     } else if (job && !jobLocked && !ap.on) {
-      publish = { action: 'cancel', old: [job.media_path, job.cover_path] };
+      publish = { action: 'cancel', old: [job.media_path, job.cover_path, job.story_path] };
     }
     setBusy(true);
     setErr('');
@@ -238,8 +271,19 @@ export function ContentModal({ content, contents, allContents, accounts, default
         </label>`}
         ${form.trial ? html`<div class="help" style=${{ marginBottom: '6px' }}>Trial reels aren't posted to Story (that would show them to your followers).</div>`
           : html`<label class="check" style=${{ marginBottom: '6px' }}>
-          <input type="checkbox" checked=${ap.story} onChange=${setA('story')} /> Also post it to my Story <span class="muted">(right after it posts · Story videos max 60 s)</span>
-        </label>`}
+          <input type="checkbox" checked=${ap.story} onChange=${setA('story')} /> Also post to my Story <span class="muted">— a ${STORY_SECONDS}-second preview, with the text below shown over the video for the last ${TEXT_SECONDS} seconds, right after the post goes live</span>
+        </label>
+        ${ap.story ? html`<div class="field-row" style=${{ marginBottom: '6px' }}>
+          <div class="field" style=${{ flex: 2 }}>
+            <label>Text on the Story</label>
+            <input value=${ap.storyText} onInput=${setA('storyText')} placeholder=${STORY_TEXT} maxlength="60" />
+          </div>
+          ${!(ap.file ? isImg(ap.file) : job && job.kind === 'image') ? html`<div class="field" style=${{ flex: 1 }}>
+            <label>Start at (seconds)</label>
+            <input type="number" min="0" step="1" value=${ap.storyStart} onInput=${setA('storyStart')} />
+          </div>` : ''}
+        </div>
+        <div class="help" style=${{ marginBottom: '6px' }}>Instagram doesn't let apps add tappable link stickers, so the text points people to tap <strong>@serigamahq</strong> at the top of the Story to reach the full reel. The clip is made when you press Save (about 15 seconds; keep this tab open).</div>` : ''}`}
         <div class="help">It posts within 5 minutes of the scheduled time (Malaysia time). Tick “Trial reel” above to post it as a trial. The file is deleted from the planner once it's posted.</div>` : ''}
     </div>`;
 
