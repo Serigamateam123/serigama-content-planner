@@ -11,7 +11,15 @@ const DEFAULT_HOUR = 10; // time given to a backlog post dropped onto a day
 
 // accounts / accountTag are set only in the "All accounts" view: each post then
 // shows which account it belongs to, and there's an account filter + legend.
-export function Calendar({ contents, accounts = null, accountTag = null, scopeLabel = '', onNew, onOpen, onNewOnDate, onReschedule, onGuide = null }) {
+export function Calendar({ contents, accounts = null, accountTag = null, scopeLabel = '', onNew, onOpen, onNewOnDate, onReschedule, onGuide = null, onSync = null }) {
+  // "Sync posts": pull new posts from TikTok / Instagram / Threads now (owner only).
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState(null);
+  const sync = async () => {
+    setSyncing(true); setSyncMsg(null);
+    try { setSyncMsg(await onSync()); } catch (e) { setSyncMsg({ ok: false, text: 'Sync failed: ' + String((e && e.message) || e) }); }
+    setSyncing(false);
+  };
   const [acctFilter, setAcctFilter] = useState('all');
   if (accounts && acctFilter !== 'all') contents = contents.filter((c) => { const t = accountTag && accountTag(c); return t && t.id === acctFilter; });
   const tagEl = (c) => { const t = accountTag && accountTag(c); return t ? html`<span class="cal-acct" style=${{ color: t.color }}><i style=${{ background: t.color }}></i>${t.label}</span>` : null; };
@@ -113,9 +121,11 @@ export function Calendar({ contents, accounts = null, accountTag = null, scopeLa
       </div>
       <div class="page-actions">
         ${onGuide ? html`<button class="btn" onClick=${onGuide} title="How to be active on Threads, with examples">📘 Threads guide</button>` : ''}
+        ${onSync ? html`<button class="btn" onClick=${sync} disabled=${syncing} title="Pull new posts from TikTok, Instagram and Threads now (they also sync every morning at 6 AM)">${syncing ? 'Syncing…' : '🔄 Sync posts'}</button>` : ''}
         <button class="btn btn-gold" onClick=${onNew}><${Icon} name="plus" size=${15} /> Add content</button>
       </div>
     </div>
+    ${syncMsg ? html`<div class=${'toast' + (syncMsg.ok ? '' : ' toast-err')} style=${{ marginBottom: '12px' }}>${syncMsg.text}</div>` : ''}
 
     <div class="cal-toolbar">
       <div class="cal-nav">

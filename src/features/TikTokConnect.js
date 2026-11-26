@@ -54,6 +54,27 @@ export async function startThreadsConnect() {
     '&state=' + encodeURIComponent(uid);
 }
 
+// Pull new posts + numbers now from every connected platform (the same Edge Functions
+// the 6 AM cron runs). Owner login only: integrations are owner-only. Returns
+// { text, ok } describing the result; throws if a sync function itself fails.
+export async function syncAllPlatforms() {
+  const { data: s } = await store.client.auth.getSession();
+  const body = { user_id: s?.session?.user?.id };
+  const { data: conns } = await store.client.from('integrations').select('platform').in('platform', ['tiktok', 'instagram', 'threads']);
+  const has = (p) => (conns || []).some((c) => c.platform === p);
+  const fns = [has('tiktok') ? 'tiktok-sync' : null, has('instagram') ? 'instagram-sync' : null, has('threads') ? 'threads-sync' : null].filter(Boolean);
+  if (!fns.length) return { ok: false, text: 'No connected accounts to sync — connect them in Post Performance.' };
+  const replies = await Promise.all(fns.map((fn) => store.client.functions.invoke(fn, { body })));
+  const failedFn = replies.find((r) => r.error);
+  if (failedFn) throw failedFn.error;
+  const results = replies.flatMap((r) => r.data?.results || []);
+  const pulled = results.reduce((n, r) => n + (r.pulled || 0), 0);
+  const failed = results.filter((r) => r.error);
+  return failed.length
+    ? { ok: false, text: `Synced ${pulled} post${pulled === 1 ? '' : 's'}, but ${failed.map((r) => r.account || 'an account').join(', ')} failed — try reconnecting it.` }
+    : { ok: true, text: `Synced ✓ — pulled ${pulled} post${pulled === 1 ? '' : 's'} from ${results.length} account${results.length === 1 ? '' : 's'}.` };
+}
+
 // Connections card shown on the Analytics screen. Cloud mode only (needs a
 // signed-in user id to tie the connection + synced posts to). A login can connect
 // several TikTok and Instagram accounts; Refresh syncs all of them.
@@ -120,18 +141,7 @@ export function TikTokConnect({ onSynced }) {
   const syncNow = async () => {
     setBusy(true); setMsg(null);
     try {
-      const { data: s } = await store.client.auth.getSession();
-      const body = { user_id: s?.session?.user?.id };
-      const fns = [tiktokConns.length ? 'tiktok-sync' : null, igConns.length ? 'instagram-sync' : null, thConns.length ? 'threads-sync' : null].filter(Boolean);
-      const replies = await Promise.all(fns.map((fn) => store.client.functions.invoke(fn, { body })));
-      const failedFn = replies.find((r) => r.error);
-      if (failedFn) throw failedFn.error;
-      const results = replies.flatMap((r) => r.data?.results || []);
-      const pulled = results.reduce((n, r) => n + (r.pulled || 0), 0);
-      const failed = results.filter((r) => r.error);
-      setMsg(failed.length
-        ? { ok: false, text: `Synced ${pulled} post${pulled === 1 ? '' : 's'}, but ${failed.map((r) => r.account || 'an account').join(', ')} failed — try reconnecting it.` }
-        : { ok: true, text: `Synced ✓ — pulled ${pulled} post${pulled === 1 ? '' : 's'} from ${results.length} account${results.length === 1 ? '' : 's'}.` });
+      setMsg(await syncAllPlatforms());
       await load();
       onSynced && onSynced();
     } catch (e) {

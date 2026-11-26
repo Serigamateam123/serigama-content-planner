@@ -13,6 +13,7 @@ import { ContentModal } from './features/ContentModal.js';
 import { Login } from './features/Login.js';
 import { Team } from './features/Team.js';
 import { ThreadsGuide } from './features/ThreadsGuide.js';
+import { syncAllPlatforms } from './features/TikTokConnect.js';
 import { Icon } from './components/ui.js';
 import { readKV, readKVFresh, writeKV, updateKVEntry } from './lib/kv.js';
 import { findPlanMatches, applyPlanMatches, findTrialMatches, applyTrialMatches } from './lib/reconcile.js';
@@ -223,6 +224,17 @@ function App() {
 
   useEffect(() => { if (session) loadData(); }, [session, loadData]);
 
+  // Account ids that have an Instagram connection (integrations), for auto-posting.
+  // null when it can't be read (team logins can't see integrations): don't block then.
+  const igLinkedIds = async () => {
+    if (!isCloud || !store.client) return null;
+    try {
+      const { data, error } = await store.client.from('integrations').select('account_id').eq('platform', 'instagram');
+      if (error || !data || !data.length) return null;
+      return data.map((r) => r.account_id).filter(Boolean);
+    } catch (e) { return null; }
+  };
+
   // --- mutations (optimistic-ish: mutate then reload) ---
   // Throws on failure so the form can show the error and keep what was typed.
   const saveContent = async (patch, id) => {
@@ -234,6 +246,17 @@ function App() {
     let contentId = id;
     if (id) await store.updateContent(id, row);
     else contentId = (await store.createContent(row)).id;
+    try {
+      await saveContentExtras(contentId, meta, publish);
+    } catch (e) {
+      // The item itself was created: tell the form, so retrying updates it, not adds a copy.
+      if (!id && e && typeof e === 'object') e.createdId = contentId;
+      throw e;
+    }
+    setModal(null);
+    await loadData();
+  };
+  const saveContentExtras = async (contentId, meta, publish) => {
     await updateKVEntry(META_KEY, contentId, meta);
     // Auto-posting job for this item (features/ContentModal.js → supabase/publish.sql).
     if (publish && publish.action === 'save') {
@@ -245,8 +268,6 @@ function App() {
       await store.cancelPublishJob(contentId);
       try { await store.removePublishMedia(publish.old); } catch (e) { /* harmless */ }
     }
-    setModal(null);
-    await loadData();
   };
   const deleteContent = async (id) => {
     const j = (all.contents.find((c) => c.id === id) || {}).publishJob;
@@ -394,7 +415,8 @@ function App() {
               accountTag=${allCalendar ? accountTag : null}
               scopeLabel=${allCalendar ? 'All accounts' : (() => { const a = accounts.find((x) => x.id === accountId); return a ? '@' + (a.handle || a.display_name) : ''; })()}
               onNew=${() => openNew()} onOpen=${openEdit} onNewOnDate=${(d) => openNew(d)} onReschedule=${rescheduleContent}
-              onGuide=${showGuide ? () => navigate('threads-guide') : null} />`
+              onGuide=${showGuide ? () => navigate('threads-guide') : null}
+              onSync=${isCloud && realRole === 'owner' ? async () => { const r = await syncAllPlatforms(); await loadData(); return r; } : null} />`
           : page === 'threads-guide'
           ? html`<${ThreadsGuide} onBack=${() => navigate('calendar')} />`
           : page === 'fundamental'
@@ -417,6 +439,7 @@ function App() {
           allContents=${all.contents}
           accounts=${accounts}
           canAutopost=${isCloud && role !== 'calendar' && !!store.savePublishJob}
+          igLinkedIds=${igLinkedIds}
           uploadMedia=${(f) => store.uploadPublishMedia(f)}
           onSubmit=${saveContent}
           onDelete=${deleteContent}

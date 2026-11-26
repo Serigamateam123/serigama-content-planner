@@ -20,7 +20,7 @@ const usedValues = (contents, key, extra = []) =>
 
 // Add / edit a piece of content. `content` is null when creating; `prefill` seeds a
 // new post (e.g. "Plan a post" from a Content Funnel inspo clip).
-export function ContentModal({ content, contents, allContents, accounts, defaultDate, prefill, canAutopost, uploadMedia, onSubmit, onDelete, onClose }) {
+export function ContentModal({ content, contents, allContents, accounts, defaultDate, prefill, canAutopost, igLinkedIds, uploadMedia, onSubmit, onDelete, onClose }) {
   const c = content || prefill || {};
   const [form, setForm] = useState({
     title: c.title || '',
@@ -69,6 +69,8 @@ export function ContentModal({ content, contents, allContents, accounts, default
   const isImg = (f) => /^image\//.test((f && f.type) || '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  // Set when a new item was created but a later save step failed: retries update it.
+  const [createdId, setCreatedId] = useState(null);
 
   const set = (k) => (e) => {
     const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -85,11 +87,25 @@ export function ContentModal({ content, contents, allContents, accounts, default
       if (twin) { setErr(`Instagram already synced this reel: “${(twin.title || '').slice(0, 50)}”. Cancel this, open that post in the calendar and tick “Trial reel” there instead, so it isn't counted twice.`); return; }
     }
     const scheduled_at = fromDatetimeLocal(form.scheduled_local);
-    const acct = (accounts || []).find((a) => a.id === form.account_id);
+    let acct = (accounts || []).find((a) => a.id === form.account_id);
     const autopost = canAp && igTarget && ap.on && !jobLocked;
     let publish = null;
     if (autopost) {
       if (!acct || acct.platform !== 'instagram') { setErr('To post automatically, set Account to your Instagram account.'); return; }
+      // The poster finds the Instagram login by the account id, so the job must name the
+      // account entry the connection belongs to. Two entries can share a handle (e.g. one
+      // added by hand, one made when Instagram was connected): use the connected one.
+      const linked = igLinkedIds ? await igLinkedIds() : null; // null = can't tell (team login)
+      if (linked && !linked.includes(acct.id)) {
+        const handle = (a) => String(a.handle || a.display_name || '').toLowerCase().replace(/^@/, '');
+        const twin = (accounts || []).find((a) => a.platform === 'instagram' && linked.includes(a.id) && handle(a) === handle(acct));
+        if (!twin) {
+          const names = (accounts || []).filter((a) => linked.includes(a.id)).map((a) => '@' + handle(a)).join(', ');
+          setErr(`@${handle(acct)} isn't connected for auto-posting${names ? ` (connected: ${names})` : ''}. Pick a connected account in Account, or connect @${handle(acct)} in Post Performance.`);
+          return;
+        }
+        acct = twin;
+      }
       if (!scheduled_at) { setErr('To post automatically, pick the date and time to post.'); return; }
       if (!ap.file && !(job && job.media_path)) { setErr('Choose the video (MP4 / MOV) or photo (JPG) to post.'); return; }
       const isImage = ap.file ? isImg(ap.file) : job.kind === 'image';
@@ -117,7 +133,7 @@ export function ContentModal({ content, contents, allContents, accounts, default
     const patch = {
       title: form.title.trim(),
       platform: autopost ? 'instagram' : form.platform,
-      account_id: form.account_id || null,
+      account_id: (autopost && acct ? acct.id : form.account_id) || null,
       format: form.format,
       status: form.status,
       scheduled_at,
@@ -143,8 +159,9 @@ export function ContentModal({ content, contents, allContents, accounts, default
       patch.published_at = null;
     }
     try {
-      await onSubmit(patch, content ? content.id : null);
+      await onSubmit(patch, content ? content.id : createdId);
     } catch (e) {
+      if (e && e.createdId) setCreatedId(e.createdId);
       setErr('Could not save — ' + ((e && e.message) || 'please check your connection and try again.'));
     }
     setBusy(false);
@@ -300,7 +317,7 @@ export function ContentModal({ content, contents, allContents, accounts, default
 
     <div class="field">
       <label>Hook / script</label>
-      <textarea rows="3" value=${form.hook} onInput=${set('hook')} placeholder="Opening line for the first 2 seconds, then the script or shot list…"></textarea>
+      <textarea rows="8" value=${form.hook} onInput=${set('hook')} placeholder="Opening line for the first 2 seconds, then the script or shot list…"></textarea>
     </div>
 
     <div class="field">

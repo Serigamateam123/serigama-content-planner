@@ -24,6 +24,38 @@ const corsHeaders = {
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
+// Every external_id already in the planner for this login + platform. Paged: PostgREST
+// returns at most 1000 rows, and a missed id would look new and lose its edits.
+async function knownIds(uid: string, platform: string) {
+  const ids = new Set<string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("contents").select("external_id")
+      .eq("user_id", uid).eq("platform", platform).not("external_id", "is", null)
+      .order("id").range(from, from + 999);
+    if (error) throw error;
+    for (const r of data || []) ids.add(String(r.external_id));
+    if (!data || data.length < 1000) return ids;
+  }
+}
+
+// Save synced posts. A post already in the planner keeps what the team set there
+// (renamed title, status such as Take down, calendar date): only the platform's
+// facts update. Returns [{ id, external_id }] for every saved row.
+const PLANNER_OWNED = ["title", "status", "scheduled_at", "has_final_caption"];
+async function saveSynced(rows: any[], seen: Set<string>) {
+  const fresh = rows.filter((r) => !seen.has(r.external_id));
+  const old = rows.filter((r) => seen.has(r.external_id))
+    .map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !PLANNER_OWNED.includes(k))));
+  const out: any[] = [];
+  for (const part of [fresh, old]) {
+    if (!part.length) continue;
+    const { data, error } = await sb.from("contents").upsert(part, { onConflict: "user_id,platform,external_id" }).select("id, external_id");
+    if (error) throw error;
+    out.push(...(data || []));
+  }
+  return out;
+}
+
 async function graph(path: string, token: string) {
   const sep = path.includes("?") ? "&" : "?";
   const res = await fetch(`${GRAPH}/${path}${sep}access_token=${token}`);
@@ -131,8 +163,7 @@ async function syncOne(row: any) {
     next = j.paging?.next && after ? `${igId}/media?fields=id,caption,media_type,media_product_type,timestamp,permalink,like_count,comments_count&limit=50&after=${after}` : "";
   }
 
-  const { data: known } = await sb.from("contents").select("external_id").eq("user_id", uid).eq("platform", "instagram");
-  const seen = new Set((known || []).map((c: any) => String(c.external_id)));
+  const seen = await knownIds(uid, "instagram");
   const cutoff = Date.now() - FULL_INSIGHTS_DAYS * 86400000;
   const saves: Record<string, number> = {};
   const reels: Record<string, Record<string, unknown>> = {};
@@ -177,11 +208,14 @@ async function syncOne(row: any) {
     }
 
     const format = m.media_product_type === "REELS" ? "reel" : m.media_type === "CAROUSEL_ALBUM" ? "carousel" : "feed";
-    const { data: content } = await sb.from("contents").upsert({
-      user_id: uid, platform: "instagram", account_id: accountId, external_id: String(m.id),
-      title: (m.caption || "(Instagram post)").slice(0, 300), status: "published",
-      published_at: ts, scheduled_at: ts, post_url: m.permalink || "", has_final_caption: true, format,
-    }, { onConflict: "user_id,platform,external_id" }).select("id").single();
+    let content: any = null;
+    try {
+      [content] = await saveSynced([{
+        user_id: uid, platform: "instagram", account_id: accountId, external_id: String(m.id),
+        title: (m.caption || "(Instagram post)").slice(0, 300), status: "published",
+        published_at: ts, scheduled_at: ts, post_url: m.permalink || "", has_final_caption: true, format,
+      }], seen);
+    } catch (_) { /* skip this post's snapshot; the next run tries again */ }
     if (content) {
       await sb.from("content_metrics").insert({
         content_id: content.id, user_id: uid, views, likes, comments, shares,

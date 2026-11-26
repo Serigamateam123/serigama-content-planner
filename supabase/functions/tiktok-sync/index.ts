@@ -27,6 +27,38 @@ const sb = createClient(
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
 );
 
+// Every external_id already in the planner for this login + platform. Paged: PostgREST
+// returns at most 1000 rows, and a missed id would look new and lose its edits.
+async function knownIds(uid: string, platform: string) {
+  const ids = new Set<string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("contents").select("external_id")
+      .eq("user_id", uid).eq("platform", platform).not("external_id", "is", null)
+      .order("id").range(from, from + 999);
+    if (error) throw error;
+    for (const r of data || []) ids.add(String(r.external_id));
+    if (!data || data.length < 1000) return ids;
+  }
+}
+
+// Save synced posts. A post already in the planner keeps what the team set there
+// (renamed title, status such as Take down, calendar date): only the platform's
+// facts update. Returns [{ id, external_id }] for every saved row.
+const PLANNER_OWNED = ["title", "status", "scheduled_at", "has_final_caption"];
+async function saveSynced(rows: any[], seen: Set<string>) {
+  const fresh = rows.filter((r) => !seen.has(r.external_id));
+  const old = rows.filter((r) => seen.has(r.external_id))
+    .map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !PLANNER_OWNED.includes(k))));
+  const out: any[] = [];
+  for (const part of [fresh, old]) {
+    if (!part.length) continue;
+    const { data, error } = await sb.from("contents").upsert(part, { onConflict: "user_id,platform,external_id" }).select("id, external_id");
+    if (error) throw error;
+    out.push(...(data || []));
+  }
+  return out;
+}
+
 async function refreshIfNeeded(row: any) {
   if (row.expires_at && new Date(row.expires_at) > new Date(Date.now() + 60_000)) {
     return row.access_token; // still valid
@@ -99,6 +131,7 @@ async function syncOne(row: any) {
   const followers = await snapshotStats(row, token, accountId);
   let cursor: number | undefined;
   let pulled = 0;
+  const seen = await knownIds(row.user_id, "tiktok");
 
   do {
     const res = await fetch(VIDEO_LIST_URL, {
@@ -111,7 +144,7 @@ async function syncOne(row: any) {
     if (videos.length) {
       // One upsert + one insert per page of 20 (not 2 calls per video), so accounts
       // with hundreds of videos finish well inside the function's time limit.
-      const { data: saved, error: upErr } = await sb.from("contents").upsert(videos.map((v: any) => {
+      const saved = await saveSynced(videos.map((v: any) => {
         const publishedAt = v.create_time ? new Date(v.create_time * 1000).toISOString() : null;
         return {
           user_id: row.user_id,
@@ -125,8 +158,7 @@ async function syncOne(row: any) {
           post_url: v.share_url || "",
           has_final_caption: true,
         };
-      }), { onConflict: "user_id,platform,external_id" }).select("id, external_id");
-      if (upErr) throw upErr;
+      }), seen);
       const idOf = new Map((saved ?? []).map((c: any) => [String(c.external_id), c.id]));
       const now = new Date().toISOString();
       const metrics = videos.filter((v: any) => idOf.has(String(v.id))).map((v: any) => {

@@ -46,10 +46,12 @@ async function update(id: string, patch: Record<string, unknown>) {
 }
 
 // Take a job for this run only (two overlapping runs must never post twice).
-async function claim(id: string) {
+// The status must still be the one this run read: another run may have finished the
+// job (and released the lock) in between, and posting from the stale copy would repeat it.
+async function claim(id: string, status: string) {
   const until = new Date(Date.now() + LOCK_MS).toISOString();
   const { data } = await sb.from("publish_jobs").update({ lock_until: until })
-    .eq("id", id).or(`lock_until.is.null,lock_until.lt.${now()}`).select("id");
+    .eq("id", id).eq("status", status).or(`lock_until.is.null,lock_until.lt.${now()}`).select("id");
   return !!(data && data.length);
 }
 
@@ -187,7 +189,7 @@ async function runStory(job: any, ig: any) {
 }
 
 async function runJob(job: any) {
-  if (!(await claim(job.id))) return { id: job.id, skipped: "busy" };
+  if (!(await claim(job.id, job.status))) return { id: job.id, skipped: "busy" };
   if (job.status === "published") { // only its Story is left
     try { await runStory(job, await tokenFor(job)); } catch (e) { await update(job.id, { story_status: "failed", story_error: String(e).slice(0, 300), lock_until: null }); }
     return { id: job.id, story: true };

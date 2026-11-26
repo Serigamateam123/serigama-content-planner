@@ -157,8 +157,15 @@ export function makeSupabaseStore(url, anonKey) {
     // with Supabase makes them show up on every device, not just the browser they
     // were captured in. Values are stored as the raw localStorage string.
     async getKV() {
-      const { data, error } = await sb.from('app_kv').select('k,v');
-      if (error) return {}; // table may not exist yet on older projects
+      // Only the data owner's rows: a team member can also see stray rows under their
+      // own id (written before they joined), and mixing the two made saved edits
+      // (e.g. a post's hook / script) come back as the stale copy on reload.
+      let q = sb.from('app_kv').select('k,v');
+      if (dataOwnerId || userId) q = q.eq('user_id', dataOwnerId || userId);
+      const { data, error } = await q;
+      // Throw rather than return {}: callers would read "nothing in the cloud" and upload
+      // this browser's (possibly stale) copy over everyone's data (app.js syncKV, kv.js).
+      if (error) throw error;
       const out = {};
       for (const r of data || []) out[r.k] = r.v;
       return out;

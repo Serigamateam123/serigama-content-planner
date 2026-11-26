@@ -24,6 +24,38 @@ const cors = {
 };
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
+// Every external_id already in the planner for this login + platform. Paged: PostgREST
+// returns at most 1000 rows, and a missed id would look new and lose its edits.
+async function knownIds(uid: string, platform: string) {
+  const ids = new Set<string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("contents").select("external_id")
+      .eq("user_id", uid).eq("platform", platform).not("external_id", "is", null)
+      .order("id").range(from, from + 999);
+    if (error) throw error;
+    for (const r of data || []) ids.add(String(r.external_id));
+    if (!data || data.length < 1000) return ids;
+  }
+}
+
+// Save synced posts. A post already in the planner keeps what the team set there
+// (renamed title, status such as Take down, calendar date): only the platform's
+// facts update. Returns [{ id, external_id }] for every saved row.
+const PLANNER_OWNED = ["title", "status", "scheduled_at", "has_final_caption"];
+async function saveSynced(rows: any[], seen: Set<string>) {
+  const fresh = rows.filter((r) => !seen.has(r.external_id));
+  const old = rows.filter((r) => seen.has(r.external_id))
+    .map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !PLANNER_OWNED.includes(k))));
+  const out: any[] = [];
+  for (const part of [fresh, old]) {
+    if (!part.length) continue;
+    const { data, error } = await sb.from("contents").upsert(part, { onConflict: "user_id,platform,external_id" }).select("id, external_id");
+    if (error) throw error;
+    out.push(...(data || []));
+  }
+  return out;
+}
+
 async function graph(path: string, token: string) {
   const sep = path.includes("?") ? "&" : "?";
   const res = await fetch(`${GRAPH}/${path}${sep}access_token=${encodeURIComponent(token)}`);
@@ -136,8 +168,13 @@ async function syncOne(row: any) {
     result.replies = n;
   } catch (e) { result.repliesError = String(e).slice(0, 160); }
 
-  const { data: known } = await sb.from("contents").select("external_id").eq("user_id", uid).eq("platform", "threads");
-  const seen = new Set((known || []).map((c: any) => String(c.external_id)));
+  // A post can repeat across pages (posting during a sync shifts the list). Postgres
+  // rejects a whole upsert batch that holds the same id twice, losing all 50 posts.
+  const uniq = new Map<string, any>();
+  for (const p of posts) if (!uniq.has(String(p.id))) uniq.set(String(p.id), p);
+  posts.splice(0, posts.length, ...uniq.values());
+
+  const seen = await knownIds(uid, "threads");
   const cutoff = Date.now() - FULL_INSIGHTS_DAYS * 86400000;
   const todo = posts.filter((p) => !seen.has(String(p.id)) || !p.timestamp || new Date(p.timestamp).getTime() >= cutoff);
   const extra: Record<string, unknown> = {};
@@ -165,7 +202,7 @@ async function syncOne(row: any) {
   });
   for (let i = 0; i < withNums.length; i += 50) {
     const batch = withNums.slice(i, i + 50);
-    const { data: saved, error } = await sb.from("contents").upsert(batch.map(({ p }) => {
+    const saved = await saveSynced(batch.map(({ p }) => {
       const ts = p.timestamp ? new Date(p.timestamp).toISOString() : null;
       const text = String(p.text || "").trim();
       return {
@@ -175,8 +212,7 @@ async function syncOne(row: any) {
         has_final_caption: true,
         format: p.__reply ? "reply" : p.media_type === "VIDEO" ? "video" : p.media_type === "CAROUSEL_ALBUM" ? "carousel" : "feed",
       };
-    }), { onConflict: "user_id,platform,external_id" }).select("id, external_id");
-    if (error) throw error;
+    }), seen);
     const idOf = new Map((saved || []).map((c: any) => [String(c.external_id), c.id]));
     const now = new Date().toISOString();
     const metrics = batch.filter(({ p }) => idOf.has(String(p.id))).map(({ p, n }) => {

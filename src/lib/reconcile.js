@@ -33,7 +33,8 @@ export function similarity(a, b) {
 // accountOf: row → account id. Returns [{ plan, post }] pairs; changes nothing.
 export function findPlanMatches(contents, accountOf) {
   const linked = (c) => !!(c.plan_title || c.notion_id || c.hook || c.pillar);
-  const posts = contents.filter((c) => c.external_id && c.status === 'published' && c.published_at && !linked(c));
+  // Threads replies (comments on others' threads) are never the post a plan became.
+  const posts = contents.filter((c) => c.external_id && c.status === 'published' && c.published_at && c.format !== 'reply' && !linked(c));
   // Trial reels are included: Instagram syncs them like any reel, and the plan's
   // "Trial reel" tick (a PLAN_FIELD) moves onto the synced reel with the rest.
   // Items waiting to auto-post are left out: they become the post themselves
