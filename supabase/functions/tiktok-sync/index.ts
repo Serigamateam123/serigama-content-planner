@@ -29,14 +29,19 @@ const sb = createClient(
 
 // Every external_id already in the planner for this login + platform. Paged: PostgREST
 // returns at most 1000 rows, and a missed id would look new and lose its edits.
+// Each value holds the planner-owned fields as they are now, so saving can send them back
+// unchanged (title is NOT NULL: an upsert without it fails even when the row exists).
 async function knownIds(uid: string, platform: string) {
-  const ids = new Set<string>();
+  const ids = new Map<string, Record<string, unknown>>();
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await sb.from("contents").select("external_id")
+    const { data, error } = await sb.from("contents").select("external_id, title, status, scheduled_at, has_final_caption")
       .eq("user_id", uid).eq("platform", platform).not("external_id", "is", null)
       .order("id").range(from, from + 999);
     if (error) throw error;
-    for (const r of data || []) ids.add(String(r.external_id));
+    for (const r of data || []) {
+      const { external_id, ...owned } = r as any;
+      ids.set(String(external_id), owned);
+    }
     if (!data || data.length < 1000) return ids;
   }
 }
@@ -45,10 +50,15 @@ async function knownIds(uid: string, platform: string) {
 // (renamed title, status such as Take down, calendar date): only the platform's
 // facts update. Returns [{ id, external_id }] for every saved row.
 const PLANNER_OWNED = ["title", "status", "scheduled_at", "has_final_caption"];
-async function saveSynced(rows: any[], seen: Set<string>) {
+async function saveSynced(rows: any[], seen: Map<string, Record<string, unknown>>) {
   const fresh = rows.filter((r) => !seen.has(r.external_id));
-  const old = rows.filter((r) => seen.has(r.external_id))
-    .map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !PLANNER_OWNED.includes(k))));
+  // Existing posts: the platform's facts, plus the planner's own values sent back as they are.
+  const old = rows.filter((r) => seen.has(r.external_id)).map((r) => {
+    const keep = seen.get(r.external_id) || {};
+    const out: Record<string, unknown> = { ...r };
+    for (const k of PLANNER_OWNED) if (k in keep) out[k] = keep[k];
+    return out;
+  });
   const out: any[] = [];
   for (const part of [fresh, old]) {
     if (!part.length) continue;
