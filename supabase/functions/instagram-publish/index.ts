@@ -145,7 +145,7 @@ async function finish(job: any, ig: any, waitMs: number) {
     await runStory(job, ig); // same run if there's time; otherwise the next run finishes it
   } else {
     await update(job.id, { status: "published", media_id: mediaId, permalink, error: null, lock_until: null });
-    await sb.storage.from(BUCKET).remove([job.media_path, job.cover_path].filter(Boolean));
+    await sb.storage.from(BUCKET).remove([job.media_path, job.cover_path, job.story_path].filter(Boolean));
   }
   return true;
 }
@@ -154,13 +154,16 @@ async function finish(job: any, ig: any, waitMs: number) {
 async function runStory(job: any, ig: any) {
   const done = async (patch: Record<string, unknown>) => {
     await update(job.id, { ...patch, lock_until: null });
-    await sb.storage.from(BUCKET).remove([job.media_path, job.cover_path].filter(Boolean));
+    await sb.storage.from(BUCKET).remove([job.media_path, job.cover_path, job.story_path].filter(Boolean));
   };
   try {
     if (job.story_status === "queued") {
       const p: Record<string, string> = { media_type: "STORIES" };
-      if (job.kind === "image") p.image_url = await signed(job.media_path);
-      else p.video_url = await signed(job.media_path);
+      // The planner's Story clip (15 s preview with "Watch Full Video @…"), else the post's file.
+      const file = job.story_path || job.media_path;
+      const isPhoto = job.story_path ? /\.jpe?g$/i.test(job.story_path) : job.kind === "image";
+      if (isPhoto) p.image_url = await signed(file);
+      else p.video_url = await signed(file);
       const c = await graph("POST", `${ig.open_id}/media`, ig.access_token, p);
       job.story_container_id = String(c.id); job.story_status = "processing";
       await update(job.id, { story_status: "processing", story_container_id: job.story_container_id, story_error: null });
@@ -170,7 +173,7 @@ async function runStory(job: any, ig: any) {
       const s = await graph("GET", `${job.story_container_id}?fields=status_code,status`, ig.access_token);
       if (s.status_code === "FINISHED") break;
       if (s.status_code === "ERROR" || s.status_code === "EXPIRED") {
-        await done({ story_status: "failed", story_error: `Instagram couldn't make the Story (${s.status || s.status_code}). Story videos must be 60 s or shorter.` });
+        await done({ story_status: "failed", story_error: `Instagram couldn't make the Story (${s.status || s.status_code}). Story videos must be 60 s or shorter and MP4 (H.264).` });
         return;
       }
       if (Date.now() > deadline) { await update(job.id, { lock_until: null }); return; }
@@ -235,8 +238,25 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     // { probe: true } → read-only check that posting is allowed (posts nothing).
-    let probe = false;
-    try { probe = !!(await req.json())?.probe; } catch (_) { /* no body */ }
+    let probe = false, probeStory = "";
+    try { const b = await req.json(); probe = !!b?.probe; probeStory = String(b?.probeStory || ""); } catch (_) { /* no body */ }
+    if (probeStory) {
+      // Only test files ("…/probe-…"), never a real post's media.
+      if (!/\/probe-[\w-]+\.(mp4|jpe?g)$/i.test(probeStory)) throw new Error("probeStory takes a …/probe-*.mp4 or .jpg test file");
+      const { data: row } = await sb.from("integrations").select("open_id,access_token").eq("platform", "instagram").limit(1).maybeSingle();
+      if (!row) throw new Error("No Instagram connection");
+      const isPhoto = /\.jpe?g$/i.test(probeStory);
+      const c = await graph("POST", `${row.open_id}/media`, row.access_token,
+        { media_type: "STORIES", [isPhoto ? "image_url" : "video_url"]: await signed(probeStory) });
+      let st: any = {};
+      for (let i = 0; i < 10; i++) {
+        st = await graph("GET", `${c.id}?fields=status_code,status`, row.access_token);
+        if (st.status_code !== "IN_PROGRESS") break;
+        await sleep(5000);
+      }
+      return new Response(JSON.stringify({ ok: true, probeStory: { container: c.id, status_code: st.status_code, status: st.status, published: false } }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
     if (probe) {
       const { data: rows } = await sb.from("integrations").select("open_id,access_token,display_name").eq("platform", "instagram");
       const out: Record<string, unknown> = {};

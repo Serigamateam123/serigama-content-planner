@@ -71,3 +71,10 @@ alter table public.publish_jobs add column if not exists story_status text
 alter table public.publish_jobs add column if not exists story_container_id text;
 alter table public.publish_jobs add column if not exists story_media_id text;
 alter table public.publish_jobs add column if not exists story_error text;
+
+-- 15-second Story preview (2026-11-26): the planner makes a 9:16 clip of the reel's first
+-- 15 s (or from story_start) with a "Watch Full Video @serigamahq" banner (story_text),
+-- uploads it as story_path, and instagram-publish posts that as the Story.
+alter table public.publish_jobs add column if not exists story_path text;
+alter table public.publish_jobs add column if not exists story_text text;
+alter table public.publish_jobs add column if not exists story_start numeric;
