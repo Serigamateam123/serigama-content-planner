@@ -21,7 +21,7 @@ const usedValues = (contents, key, extra = []) =>
 
 // Add / edit a piece of content. `content` is null when creating; `prefill` seeds a
 // new post (e.g. "Plan a post" from a Content Funnel inspo clip).
-export function ContentModal({ content, contents, allContents, accounts, defaultDate, prefill, canAutopost, igLinkedIds, uploadMedia, mediaUrl, onSubmit, onDelete, onClose }) {
+export function ContentModal({ content, contents, allContents, accounts, defaultDate, prefill, canAutopost, igLinkedIds, uploadMedia, mediaUrl, isOutdated, onSubmit, onDelete, onClose }) {
   const c = content || prefill || {};
   const [form, setForm] = useState({
     title: c.title || '',
@@ -102,6 +102,9 @@ export function ContentModal({ content, contents, allContents, accounts, default
     const autopost = canAp && igTarget && ap.on && !jobLocked;
     let publish = null;
     if (autopost) {
+      // An auto-post saved from an outdated tab would follow old rules (the Story once went
+      // out as the full reel this way): reload first.
+      if (isOutdated && (await isOutdated())) { setErr('This tab is running an older version of the planner. Press Reload (top of the page, or Ctrl + Shift + R), then save again — nothing was saved.'); return; }
       if (!acct || acct.platform !== 'instagram') { setErr('To post automatically, set Account to your Instagram account.'); return; }
       // The poster finds the Instagram login by the account id, so the job must name the
       // account entry the connection belongs to. Two entries can share a handle (e.g. one

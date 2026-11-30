@@ -13,6 +13,7 @@ import { ContentModal } from './features/ContentModal.js';
 import { Login } from './features/Login.js';
 import { Team } from './features/Team.js';
 import { ThreadsGuide } from './features/ThreadsGuide.js';
+import { useUpdateAvailable, isOutdated } from './lib/version.js';
 import { syncAllPlatforms } from './features/TikTokConnect.js';
 import { Icon } from './components/ui.js';
 import { readKV, readKVFresh, writeKV, updateKVEntry } from './lib/kv.js';
@@ -119,6 +120,7 @@ function App() {
   // { ownerId, role: 'owner' | 'full' | 'calendar', email } — whose plan this login sees.
   const [team, setTeam] = useState(null);
   const [navOpen, setNavOpen] = useState(false); // phone: slide-out menu
+  const updateReady = useUpdateAvailable(); // a newer planner is live: ask to reload
 
   // --- routing via hash ---
   useEffect(() => {
@@ -389,6 +391,10 @@ function App() {
     />
     ${navOpen ? html`<div class="nav-backdrop" onClick=${() => setNavOpen(false)}></div>` : ''}
     <main class="main">
+      ${updateReady ? html`<div class="update-bar" role="status">
+        <span>✨ The planner was updated. Reload to use the latest version before you save anything.</span>
+        <button class="btn btn-sm btn-gold" onClick=${() => location.reload()}>Reload</button>
+      </div>` : ''}
       <div class="mobile-bar">
         <button class="mb-btn" onClick=${() => setNavOpen(true)} aria-label="Open menu"><${Icon} name="menu" size=${20} /></button>
         <div class="mb-title">
@@ -439,6 +445,7 @@ function App() {
           allContents=${all.contents}
           accounts=${accounts}
           canAutopost=${isCloud && role !== 'calendar' && !!store.savePublishJob}
+          isOutdated=${isOutdated}
           igLinkedIds=${igLinkedIds}
           uploadMedia=${(f) => store.uploadPublishMedia(f)}
           mediaUrl=${store.publishMediaUrl ? (p) => store.publishMediaUrl(p) : null}

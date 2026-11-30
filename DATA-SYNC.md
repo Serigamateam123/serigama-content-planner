@@ -249,6 +249,16 @@ transaction acting as a calendar / full / removed member.
 - Dragging a card moves its queued post; unscheduling or unticking cancels it.
 - TikTok can't be auto-posted publicly until TikTok audits the app.
 
+## 5g. Planner version check (2026-11-30)
+
+- An open tab keeps running the code it loaded. On 26 Nov three auto-posts were saved from a tab
+  opened before the 15-second Story update, so their Story went out as the full reel (and one failed).
+- `src/lib/version.js` holds `APP_VERSION`; `public/version.json` holds the published version.
+  **Bump both to the same new value on every release.** Open tabs check every 5 minutes and on
+  focus, show a "The planner was updated — Reload" bar, and refuse to save an auto-post until reloaded.
+- instagram-publish never posts a whole reel as a Story: a video Story without the planner's
+  15-second clip (`story_path`) is marked failed with the reason, and the reel still posts.
+
 ## 6. Known limits (by design, not bugs)
 
 - **Traffic source** — account-level only; identical for any date range.

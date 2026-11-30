@@ -157,6 +157,12 @@ async function runStory(job: any, ig: any) {
     await sb.storage.from(BUCKET).remove([job.media_path, job.cover_path, job.story_path].filter(Boolean));
   };
   try {
+    // A video Story is always the planner's 15-second clip. Without one (the item was
+    // saved from an outdated planner tab), don't post the whole reel as the Story.
+    if (!job.story_path && job.kind !== "image") {
+      await done({ story_status: "failed", story_error: "No 15-second Story clip was made (the item was saved from an older version of the planner), so the Story wasn't posted. Post it yourself in the Instagram app, or reload the planner and save the item again before it posts." });
+      return;
+    }
     if (job.story_status === "queued") {
       const p: Record<string, string> = { media_type: "STORIES" };
       // The planner's Story clip (15 s preview with "Watch Full Video @…"), else the post's file.
