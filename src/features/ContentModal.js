@@ -1,5 +1,5 @@
 import { html } from '../lib/html.js';
-import { useState } from 'preact/hooks';
+import { useState, useEffect } from 'preact/hooks';
 import { Modal } from '../components/ui.js';
 import { PLATFORMS, STATUSES, FORMATS, FUNNELS, PILLAR_SUGGESTIONS } from '../lib/constants.js';
 import { toDatetimeLocal, fromDatetimeLocal } from '../lib/date.js';
@@ -252,7 +252,7 @@ export function ContentModal({ content, contents, allContents, accounts, default
         <div class="field" style=${{ marginTop: '10px' }}>
           <label>Video (MP4 / MOV) or photo (JPG) · max 50 MB</label>
           <input type="file" accept="video/mp4,video/quicktime,image/jpeg" onChange=${setA('file')} />
-          ${!ap.file && job && job.media_path ? html`<div class="help">Already uploaded (${job.kind === 'image' ? 'photo' : 'video'}). Choose a file only to replace it.</div>` : ''}
+          ${!ap.file && job && job.media_path ? html`<${SavedMedia} job=${job} mediaUrl=${mediaUrl} />` : ''}
         </div>
         ${showCover ? html`<div class="field">
           <label>Cover image (optional, JPG)</label>
@@ -282,8 +282,9 @@ export function ContentModal({ content, contents, allContents, accounts, default
             <input value=${ap.storyText} onInput=${setA('storyText')} placeholder=${STORY_TEXT} maxlength="60" />
           </div>
           ${!(ap.file ? isImg(ap.file) : job && job.kind === 'image') ? html`<div class="field" style=${{ flex: 1 }}>
-            <label>Start at (seconds)</label>
+            <label>Story starts at (second of the reel)</label>
             <input type="number" min="0" step="1" value=${ap.storyStart} onInput=${setA('storyStart')} />
+            <div class="help">0 = from the beginning. The Story is ${STORY_SECONDS} s from here (the whole reel if it's shorter).</div>
           </div>` : ''}
         </div>
         <div class="help" style=${{ marginBottom: '6px' }}>Instagram doesn't let apps add tappable link stickers, so the text points people to tap <strong>@serigamahq</strong> at the top of the Story to reach the full reel. The clip is made when you press Save (about 15 seconds; keep this tab open).</div>` : ''}`}
@@ -404,4 +405,41 @@ export function ContentModal({ content, contents, allContents, accounts, default
       <input value=${form.post_url} onInput=${set('post_url')} placeholder="https://…  (used for auto-syncing metrics)" />
     </div>
   <//>`;
+}
+
+// Files already uploaded for this auto-post: shown with their length and a small player,
+// because a file picker always reads "No file chosen" when a form reopens.
+function SavedMedia({ job, mediaUrl }) {
+  const [urls, setUrls] = useState({});
+  const [len, setLen] = useState({});
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      if (!mediaUrl) return;
+      const out = {};
+      for (const [k, p] of [['post', job.media_path], ['story', job.story_path]]) {
+        if (!p) continue;
+        try { out[k] = await mediaUrl(p); } catch (e) { /* not available */ }
+      }
+      if (alive) setUrls(out);
+    })();
+    return () => { alive = false; };
+  }, [job.media_path, job.story_path]);
+  const isPhoto = (p) => /\.jpe?g$/i.test(p || '');
+  const secs = (k) => (len[k] ? ` · ${Math.round(len[k])} s` : '');
+  const item = (k, label, path) => html`<div class="ap-saved-item">
+    ${urls[k] ? (isPhoto(path)
+      ? html`<img src=${urls[k]} alt=${label} />`
+      : html`<video src=${urls[k]} controls playsinline preload="metadata"
+          onLoadedMetadata=${(e) => { const d = e.currentTarget.duration; if (Number.isFinite(d)) setLen((l) => ({ ...l, [k]: d })); }}></video>`)
+      : html`<div class="ap-saved-ph">…</div>`}
+    <div><strong>✅ ${label}</strong>${secs(k)}</div>
+  </div>`;
+  return html`<div class="ap-saved">
+    <div class="ap-saved-row">
+      ${item('post', job.kind === 'image' ? 'Photo uploaded' : 'Video uploaded', job.media_path)}
+      ${job.story_path ? item('story', 'Story clip ready', job.story_path) : ''}
+    </div>
+    <div class="help">Saved: “No file chosen” above is normal. Choose a file only to replace the video.</div>
+  </div>`;
 }

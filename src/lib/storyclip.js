@@ -86,13 +86,17 @@ async function videoClip(src, { start, seconds, text, onProgress, audio }) {
   await once(v, 'loadedmetadata');
   // Some files don't report a length (Infinity) or can't be seeked: then start at 0.
   const known = Number.isFinite(v.duration) && v.duration > 0;
-  let from = known ? Math.max(0, Math.min(Number(start) || 0, Math.max(0, v.duration - 1))) : 0;
+  // Always a full clip: the whole reel when it's shorter than `seconds`; otherwise `seconds`
+  // long, with the start moved back if it would run past the end (a start of 15 s on an
+  // 11 s reel once gave a 1.5 s Story).
+  const want = known ? Math.min(seconds, v.duration) : seconds;
+  let from = known ? Math.max(0, Math.min(Number(start) || 0, v.duration - want)) : 0;
   if (from > 0) {
     v.currentTime = from;
     try { await Promise.race([once(v, 'seeked'), new Promise((_, rej) => setTimeout(() => rej(new Error('seek')), 8000))]); }
     catch (e) { from = 0; v.currentTime = 0; }
   }
-  const length = Math.max(1, Math.min(seconds, known ? v.duration - from : seconds));
+  const length = Math.max(1, Math.min(want, known ? v.duration - from : want));
 
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const ctx = c.getContext('2d');
