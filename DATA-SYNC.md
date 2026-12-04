@@ -246,6 +246,12 @@ transaction acting as a calendar / full / removed member.
   "Watch Full Video @serigamahq" over the last 7 s, uploads it as `story_path`; instagram-publish posts
   that as the Story. Tappable link stickers aren't possible through the API. Instagram accepted the
   browser-made MP4 (checked with `{"probeStory": "<owner>/probe-*.mp4"}`, which never publishes).
+- **Also post to our Facebook Page** (2026-12-04): after the Instagram post, the same video goes to the
+  linked Page (Serigama HQ) as a Facebook Reel (`video_reels` start → rupload by `file_url` → finish),
+  a photo as a Page photo. Uses the Instagram connection's Page token; needs `pages_manage_posts`
+  (Pages use case "Manage everything on your Page" + login configuration). Columns `also_facebook`,
+  `fb_status`, `fb_post_id`, `fb_permalink`, `fb_error`. Not for trial reels. Check with
+  `{"probeFacebook": "<owner>/probe-*.mp4"}` (uploads a draft, then deletes it).
 - Dragging a card moves its queued post; unscheduling or unticking cancels it.
 - TikTok can't be auto-posted publicly until TikTok audits the app.
 

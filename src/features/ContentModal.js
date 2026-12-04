@@ -60,6 +60,7 @@ export function ContentModal({ content, contents, allContents, accounts, default
     shareToFeed: job ? job.share_to_feed !== false : true,
     trialMode: (job && job.trial) || 'MANUAL',
     story: job ? !!job.also_story : false,
+    facebook: job ? !!job.also_facebook : false,
     storyText: (job && job.story_text) || STORY_TEXT,
     storyStart: job && job.story_start != null ? String(job.story_start) : '0',
   });
@@ -155,6 +156,7 @@ export function ContentModal({ content, contents, allContents, accounts, default
         publish = { action: 'save', old: job ? [ap.file ? job.media_path : null, (ap.file || ap.cover) ? job.cover_path : null, ...oldStory] : [], job: {
           account_id: acct.id, platform: 'instagram', kind: isImage ? 'image' : 'reel', media_path, cover_path,
           caption: ap.caption || '', share_to_feed: !!ap.shareToFeed, trial: form.trial && !isImage ? ap.trialMode : null,
+          also_facebook: !!ap.facebook && !form.trial, fb_status: null, fb_post_id: null, fb_permalink: null, fb_error: null,
           also_story: wantStory, story_path, story_text: wantStory ? storyText : null, story_start: wantStory ? storyStart : null,
           story_status: null, story_container_id: null, story_media_id: null, story_error: null,
           scheduled_at, status: 'queued', container_id: null, media_id: null, error: null, attempts: 0, lock_until: null,
@@ -236,7 +238,11 @@ export function ContentModal({ content, contents, allContents, accounts, default
     const story = !job.also_story ? '' : job.story_status === 'published' ? ' · Story ✓'
       : job.story_status === 'failed' ? html` · <span style=${{ color: '#991b1b' }}>Story failed: ${job.story_error || ''}</span>`
       : ' · Story posting…';
-    if (job.status === 'published') return html`<div class="ap-status ap-ok">✅ Posted to Instagram${job.permalink ? html` · <a href=${job.permalink} target="_blank" rel="noopener">open ↗</a>` : ''}${story}</div>`;
+    const fb = !job.also_facebook ? '' : job.fb_status === 'published'
+      ? html` · Facebook ✓${job.fb_permalink ? html` <a href=${job.fb_permalink} target="_blank" rel="noopener">open ↗</a>` : ''}`
+      : job.fb_status === 'failed' ? html` · <span style=${{ color: '#991b1b' }}>Facebook failed: ${job.fb_error || ''}</span>`
+      : ' · Facebook posting…';
+    if (job.status === 'published') return html`<div class="ap-status ap-ok">✅ Posted to Instagram${job.permalink ? html` · <a href=${job.permalink} target="_blank" rel="noopener">open ↗</a>` : ''}${story}${fb}</div>`;
     if (job.status === 'processing') return html`<div class="ap-status ap-wait">⏳ Posting now. Instagram is processing the video…</div>`;
     if (job.status === 'failed') return html`<div class="ap-status ap-bad">⚠️ Couldn't post: ${job.error || 'unknown error'}<br/><span class="muted">Fix it and press Save to try again (pick a new time if this one has passed), or untick to post it yourself.</span></div>`;
     return html`<div class="ap-status ap-wait">⏱ Will post ${when(job.scheduled_at)}${job.error ? html` · last try: ${job.error}` : ''}</div>`;
@@ -272,7 +278,10 @@ export function ContentModal({ content, contents, allContents, accounts, default
         </div>` : html`<label class="check" style=${{ marginBottom: '6px' }}>
           <input type="checkbox" checked=${ap.shareToFeed} onChange=${setA('shareToFeed')} /> Also show the reel on the profile grid
         </label>`}
-        ${form.trial ? html`<div class="help" style=${{ marginBottom: '6px' }}>Trial reels aren't posted to Story (that would show them to your followers).</div>`
+        ${form.trial ? '' : html`<label class="check" style=${{ marginBottom: '6px' }}>
+          <input type="checkbox" checked=${ap.facebook} onChange=${setA('facebook')} /> Also post to our Facebook Page <span class="muted">— the same ${(ap.file ? isImg(ap.file) : job && job.kind === 'image') ? 'photo' : 'video, as a Facebook Reel,'} and caption, right after Instagram</span>
+        </label>`}
+        ${form.trial ? html`<div class="help" style=${{ marginBottom: '6px' }}>Trial reels aren't posted to Story or Facebook (that would show them to your followers).</div>`
           : html`<label class="check" style=${{ marginBottom: '6px' }}>
           <input type="checkbox" checked=${ap.story} onChange=${setA('story')} /> Also post to my Story <span class="muted">— a ${STORY_SECONDS}-second preview, with the text below shown over the video for the last ${TEXT_SECONDS} seconds, right after the post goes live</span>
         </label>
