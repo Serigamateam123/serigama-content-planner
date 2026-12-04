@@ -131,7 +131,10 @@ export function ContentModal({ content, contents, allContents, accounts, default
       try {
         setBusyText(ap.file ? 'Uploading… (a big video can take a minute)' : 'Saving…');
         const media_path = ap.file ? await uploadMedia(ap.file) : job.media_path;
-        const cover_path = !isImage && ap.cover ? await uploadMedia(ap.cover) : (job && !ap.file ? job.cover_path : null);
+        // The cover stays unless a new one is chosen (choosing the video again used to drop it).
+        // Photos have no cover.
+        if (ap.cover && !/^image\/jpe?g$/.test(ap.cover.type || '')) throw new Error('The cover must be a JPG image (Instagram only takes JPG covers).');
+        const cover_path = isImage ? null : ap.cover ? await uploadMedia(ap.cover) : (job ? job.cover_path || null : null);
         // Story: a 15-second 9:16 preview with the "Watch Full Video @…" banner, made here
         // (re-made when the file, text or start time changes).
         const storyText = (ap.storyText || '').trim() || STORY_TEXT;
@@ -153,7 +156,7 @@ export function ContentModal({ content, contents, allContents, accounts, default
             if (job && job.story_path) oldStory.push(job.story_path);
           }
         } else if (job && job.story_path) oldStory.push(job.story_path);
-        publish = { action: 'save', old: job ? [ap.file ? job.media_path : null, (ap.file || ap.cover) ? job.cover_path : null, ...oldStory] : [], job: {
+        publish = { action: 'save', old: job ? [ap.file ? job.media_path : null, (ap.cover || isImage) ? job.cover_path : null, ...oldStory] : [], job: {
           account_id: acct.id, platform: 'instagram', kind: isImage ? 'image' : 'reel', media_path, cover_path,
           caption: ap.caption || '', share_to_feed: !!ap.shareToFeed, trial: form.trial && !isImage ? ap.trialMode : null,
           also_facebook: !!ap.facebook && !form.trial, fb_status: null, fb_post_id: null, fb_permalink: null, fb_error: null,
@@ -263,7 +266,9 @@ export function ContentModal({ content, contents, allContents, accounts, default
         ${showCover ? html`<div class="field">
           <label>Cover image (optional, JPG)</label>
           <input type="file" accept="image/jpeg" onChange=${setA('cover')} />
-          ${!ap.cover && job && job.cover_path && !ap.file ? html`<div class="help">Cover already uploaded.</div>` : ''}
+          ${ap.cover ? html`<div class="help">New cover chosen: ${ap.cover.name}. It replaces the saved one when you save.</div>`
+            : job && job.cover_path ? html`<div class="help" style=${{ color: '#065f46' }}>✅ Cover saved (shown above). “No file chosen” is normal: choose a file only to replace it.</div>`
+            : job ? html`<div class="help">No cover saved yet. Instagram will pick a frame from the video.</div>` : ''}
         </div>` : ''}
         <div class="field">
           <label>Caption to post</label>
@@ -426,14 +431,14 @@ function SavedMedia({ job, mediaUrl }) {
     (async () => {
       if (!mediaUrl) return;
       const out = {};
-      for (const [k, p] of [['post', job.media_path], ['story', job.story_path]]) {
+      for (const [k, p] of [['post', job.media_path], ['cover', job.cover_path], ['story', job.story_path]]) {
         if (!p) continue;
         try { out[k] = await mediaUrl(p); } catch (e) { /* not available */ }
       }
       if (alive) setUrls(out);
     })();
     return () => { alive = false; };
-  }, [job.media_path, job.story_path]);
+  }, [job.media_path, job.cover_path, job.story_path]);
   const isPhoto = (p) => /\.jpe?g$/i.test(p || '');
   const secs = (k) => (len[k] ? ` · ${Math.round(len[k])} s` : '');
   const item = (k, label, path) => html`<div class="ap-saved-item">
@@ -447,6 +452,7 @@ function SavedMedia({ job, mediaUrl }) {
   return html`<div class="ap-saved">
     <div class="ap-saved-row">
       ${item('post', job.kind === 'image' ? 'Photo uploaded' : 'Video uploaded', job.media_path)}
+      ${job.cover_path ? item('cover', 'Cover saved', job.cover_path) : ''}
       ${job.story_path ? item('story', 'Story clip ready', job.story_path) : ''}
     </div>
     <div class="help">Saved: “No file chosen” above is normal. Choose a file only to replace the video.</div>

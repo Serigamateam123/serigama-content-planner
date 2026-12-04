@@ -5,7 +5,7 @@
 
 import { useState, useEffect } from 'preact/hooks';
 
-export const APP_VERSION = '2026-12-04.1';
+export const APP_VERSION = '2026-12-04.2';
 
 // The published version, read fresh (no cache). null if it can't be read (offline).
 export async function liveVersion() {
