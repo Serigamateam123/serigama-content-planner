@@ -78,3 +78,12 @@ alter table public.publish_jobs add column if not exists story_error text;
 alter table public.publish_jobs add column if not exists story_path text;
 alter table public.publish_jobs add column if not exists story_text text;
 alter table public.publish_jobs add column if not exists story_start numeric;
+
+-- Also post to Facebook Page (2026-12-04): after the Instagram post, the same video goes
+-- to the linked Facebook Page as a Reel (photo → Page photo). Needs pages_manage_posts.
+alter table public.publish_jobs add column if not exists also_facebook boolean not null default false;
+alter table public.publish_jobs add column if not exists fb_status text
+  check (fb_status in ('queued', 'processing', 'published', 'failed'));
+alter table public.publish_jobs add column if not exists fb_post_id text;
+alter table public.publish_jobs add column if not exists fb_permalink text;
+alter table public.publish_jobs add column if not exists fb_error text;

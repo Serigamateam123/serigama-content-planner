@@ -9,6 +9,10 @@
 //           the planner item becomes the posted reel (status, link, external_id, so
 //           the daily sync updates this same item) → the uploaded file is deleted.
 // Trial reels use trial_params.graduation_strategy (MANUAL or SS_PERFORMANCE).
+// "Also post to Facebook Page" (also_facebook): the same video goes to the Instagram
+// account's linked Facebook Page as a Facebook Reel (photos as a Page photo), through the
+// Page token the Instagram connection already holds (needs pages_manage_posts). Story and
+// Facebook run after the Instagram post; the uploaded files are deleted once both are done.
 // "Also post to Story" (also_story): once the post is live, the same file goes up as a
 // Story (media_type STORIES — its own post; stories videos max 60 s). A Story problem
 // never undoes the post; it's noted in story_error. The file is deleted after both.
@@ -138,24 +142,94 @@ async function finish(job: any, ig: any, waitMs: number) {
     if (!error) break;
   }
   if (saveErr) console.error("instagram-publish: couldn't update planner item", job.content_id, saveErr);
-  // A trial reel never goes to Story: that would show it to followers.
-  if (job.also_story && !job.trial) {
-    await update(job.id, { status: "published", media_id: mediaId, permalink, error: null, story_status: "queued" });
-    job.status = "published"; job.story_status = "queued";
-    await runStory(job, ig); // same run if there's time; otherwise the next run finishes it
-  } else {
-    await update(job.id, { status: "published", media_id: mediaId, permalink, error: null, lock_until: null });
+  // A trial reel never goes to Story or Facebook: that would show it to followers.
+  const after: Record<string, unknown> = { status: "published", media_id: mediaId, permalink, error: null };
+  if (job.also_story && !job.trial) after.story_status = "queued";
+  if (job.also_facebook && !job.trial) after.fb_status = "queued";
+  await update(job.id, after);
+  Object.assign(job, after);
+  await runAfter(job, ig); // same run if there's time; otherwise the next run finishes it
+  return true;
+}
+
+const pending = (st: unknown) => st === "queued" || st === "processing";
+
+// The Story and Facebook copies of a published post; files are deleted when neither is pending.
+async function runAfter(job: any, ig: any) {
+  if (pending(job.story_status)) await runStory(job, ig);
+  if (pending(job.fb_status)) await runFacebook(job, ig);
+  if (!pending(job.story_status) && !pending(job.fb_status)) {
     await sb.storage.from(BUCKET).remove([job.media_path, job.cover_path, job.story_path].filter(Boolean));
   }
-  return true;
+  await update(job.id, { lock_until: null });
+}
+
+// The Facebook Page the Instagram connection's token belongs to.
+async function pageIdOf(ig: any) {
+  const me = await graph("GET", "me?fields=id", ig.access_token);
+  return String(me.id);
+}
+
+// Video → Facebook Reel (start → hosted upload by URL → finish), photo → Page photo.
+// `draft` saves it unpublished (used only by the probe).
+async function postToFacebook(job: any, ig: any, draft = false) {
+  const set = async (patch: Record<string, unknown>) => { Object.assign(job, patch); if (job.id) await update(job.id, patch); };
+  const pageId = await pageIdOf(ig);
+  if (job.kind === "image") {
+    const r = await graph("POST", `${pageId}/photos`, ig.access_token,
+      { url: await signed(job.media_path), caption: job.caption || "", published: draft ? "false" : "true" });
+    const postId = String(r.post_id || r.id);
+    let link = "";
+    try { link = (await graph("GET", `${postId}?fields=permalink_url`, ig.access_token)).permalink_url || ""; } catch (_) { /* later */ }
+    await set({ fb_status: "published", fb_post_id: postId, fb_permalink: link, fb_error: null });
+    return;
+  }
+  if (job.fb_status === "queued" || !job.fb_post_id) {
+    const start = await graph("POST", `${pageId}/video_reels`, ig.access_token, { upload_phase: "start" });
+    const videoId = String(start.video_id);
+    const up = await fetch(`https://rupload.facebook.com/video-upload/v25.0/${videoId}`, {
+      method: "POST", headers: { Authorization: `OAuth ${ig.access_token}`, file_url: await signed(job.media_path) },
+    });
+    const uj = await up.json().catch(() => ({}));
+    if (!up.ok || uj.success === false || uj.error) throw new Error("Facebook upload failed: " + (uj.error?.message || uj.debug_info?.message || up.status));
+    await graph("POST", `${pageId}/video_reels`, ig.access_token,
+      { upload_phase: "finish", video_id: videoId, video_state: draft ? "DRAFT" : "PUBLISHED", description: job.caption || "" });
+    await set({ fb_status: "processing", fb_post_id: videoId, fb_error: null });
+  }
+  // Wait (briefly) for Facebook to finish; otherwise the next run checks again.
+  const deadline = Date.now() + 25000;
+  for (;;) {
+    const v = await graph("GET", `${job.fb_post_id}?fields=status,permalink_url`, ig.access_token);
+    const st = v.status || {};
+    const phase = st.publishing_phase?.status, vstat = st.video_status;
+    if (vstat === "error" || phase === "error" || st.processing_phase?.status === "error") {
+      await set({ fb_status: "failed", fb_error: "Facebook couldn't process the video (" + JSON.stringify(st).slice(0, 160) + ")" });
+      return;
+    }
+    if (phase === "complete" || (draft && st.processing_phase?.status === "complete")) {
+      const link = v.permalink_url ? (String(v.permalink_url).startsWith("http") ? v.permalink_url : "https://www.facebook.com" + v.permalink_url) : "";
+      await set({ fb_status: "published", fb_permalink: link, fb_error: null });
+      return;
+    }
+    if (Date.now() > deadline) return; // still processing
+    await sleep(5000);
+  }
+}
+
+async function runFacebook(job: any, ig: any) {
+  try { await postToFacebook(job, ig); }
+  catch (e) {
+    const msg = String((e as Error).message || e).slice(0, 300);
+    const young = Date.now() - new Date(job.scheduled_at).getTime() < 23 * 3600e3;
+    // A failed start is retried on the next run; after a day it's marked failed.
+    if (young && !/permission|not authorized|\(#200\)|\(#10\)/i.test(msg)) { job.fb_error = msg; await update(job.id, { fb_error: msg }); }
+    else { job.fb_status = "failed"; job.fb_error = msg; await update(job.id, { fb_status: "failed", fb_error: msg }); }
+  }
 }
 
 // The Story copy of a published post. Returns when done or out of time.
 async function runStory(job: any, ig: any) {
-  const done = async (patch: Record<string, unknown>) => {
-    await update(job.id, { ...patch, lock_until: null });
-    await sb.storage.from(BUCKET).remove([job.media_path, job.cover_path, job.story_path].filter(Boolean));
-  };
+  const done = async (patch: Record<string, unknown>) => { Object.assign(job, patch); await update(job.id, patch); };
   try {
     // A video Story is always the planner's 15-second clip. Without one (the item was
     // saved from an outdated planner tab), don't post the whole reel as the Story.
@@ -182,7 +256,7 @@ async function runStory(job: any, ig: any) {
         await done({ story_status: "failed", story_error: `Instagram couldn't make the Story (${s.status || s.status_code}). Story videos must be 60 s or shorter and MP4 (H.264).` });
         return;
       }
-      if (Date.now() > deadline) { await update(job.id, { lock_until: null }); return; }
+      if (Date.now() > deadline) return; // still processing: next run
       await sleep(5000);
     }
     const pub = await graph("POST", `${ig.open_id}/media_publish`, ig.access_token, { creation_id: job.story_container_id });
@@ -190,7 +264,7 @@ async function runStory(job: any, ig: any) {
   } catch (e) {
     const msg = String((e as Error).message || e).slice(0, 300);
     if (job.story_status === "processing" && Date.now() - new Date(job.scheduled_at).getTime() < 23 * 3600e3) {
-      await update(job.id, { story_error: msg, lock_until: null }); // try again next run
+      await update(job.id, { story_error: msg }); // try again next run
     } else {
       await done({ story_status: "failed", story_error: msg });
     }
@@ -199,9 +273,9 @@ async function runStory(job: any, ig: any) {
 
 async function runJob(job: any) {
   if (!(await claim(job.id, job.status))) return { id: job.id, skipped: "busy" };
-  if (job.status === "published") { // only its Story is left
-    try { await runStory(job, await tokenFor(job)); } catch (e) { await update(job.id, { story_status: "failed", story_error: String(e).slice(0, 300), lock_until: null }); }
-    return { id: job.id, story: true };
+  if (job.status === "published") { // only its Story / Facebook copy is left
+    try { await runAfter(job, await tokenFor(job)); } catch (e) { await update(job.id, { error: String(e).slice(0, 300), lock_until: null }); }
+    return { id: job.id, after: true };
   }
   try {
     if (job.status === "queued") {
@@ -245,7 +319,19 @@ Deno.serve(async (req) => {
   try {
     // { probe: true } → read-only check that posting is allowed (posts nothing).
     let probe = false, probeStory = "";
-    try { const b = await req.json(); probe = !!b?.probe; probeStory = String(b?.probeStory || ""); } catch (_) { /* no body */ }
+    let probeFacebook = "";
+    try { const b = await req.json(); probe = !!b?.probe; probeStory = String(b?.probeStory || ""); probeFacebook = String(b?.probeFacebook || ""); } catch (_) { /* no body */ }
+    if (probeFacebook) {
+      if (!/\/probe-[\w-]+\.(mp4|jpe?g)$/i.test(probeFacebook)) throw new Error("probeFacebook takes a …/probe-*.mp4 or .jpg test file");
+      const { data: row } = await sb.from("integrations").select("open_id,access_token").eq("platform", "instagram").limit(1).maybeSingle();
+      if (!row) throw new Error("No Instagram connection");
+      const t: any = { kind: /\.jpe?g$/i.test(probeFacebook) ? "image" : "reel", media_path: probeFacebook, caption: "planner test (draft, deleted)", fb_status: "queued" };
+      let result: unknown;
+      try { await postToFacebook(t, row, true); result = { fb_status: t.fb_status, fb_error: t.fb_error || null, id: t.fb_post_id, published: false }; }
+      catch (e) { result = { error: String((e as Error).message || e).slice(0, 300) }; }
+      if (t.fb_post_id) { try { await graph("POST", `${t.fb_post_id}`, row.access_token, { method: "delete" }); } catch (_) { /* stays a draft */ } }
+      return new Response(JSON.stringify({ ok: true, probeFacebook: result }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
     if (probeStory) {
       // Only test files ("…/probe-…"), never a real post's media.
       if (!/\/probe-[\w-]+\.(mp4|jpe?g)$/i.test(probeStory)) throw new Error("probeStory takes a …/probe-*.mp4 or .jpg test file");
@@ -277,7 +363,7 @@ Deno.serve(async (req) => {
       .order("scheduled_at").limit(10);
     if (error) throw error;
     const { data: stories } = await sb.from("publish_jobs").select("*")
-      .eq("status", "published").in("story_status", ["queued", "processing"]).limit(10);
+      .eq("status", "published").or("story_status.in.(queued,processing),fb_status.in.(queued,processing)").limit(10);
     const results = [];
     const started = Date.now();
     for (const job of [...(jobs || []), ...(stories || [])]) {
