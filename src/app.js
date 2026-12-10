@@ -13,6 +13,7 @@ import { ContentModal } from './features/ContentModal.js';
 import { Login } from './features/Login.js';
 import { Team } from './features/Team.js';
 import { ThreadsGuide } from './features/ThreadsGuide.js';
+import { InternIdeas } from './features/InternIdeas.js';
 import { useUpdateAvailable, isOutdated } from './lib/version.js';
 import { syncAllPlatforms } from './features/TikTokConnect.js';
 import { Icon } from './components/ui.js';
@@ -23,9 +24,9 @@ import { initAccounts, setActiveAccount, accountOf, kvKey, kvBase, loadedAccount
 // "@serigamahq · Threads": the platform is part of the label, since one handle can be on several platforms.
 const acctLabel = (a) => '@' + (a.handle || a.display_name) + (PLATFORM_SHORT[a.platform] ? ' · ' + PLATFORM_SHORT[a.platform] : '');
 
-const ROUTES = ['dashboard', 'calendar', 'fundamental', 'overview', 'targets', 'analytics', 'team', 'threads-guide'];
+const ROUTES = ['dashboard', 'calendar', 'fundamental', 'overview', 'targets', 'analytics', 'team', 'threads-guide', 'intern-ideas'];
 // Pages each team role may open (supabase/team.sql enforces the data side).
-const ROLE_ROUTES = { calendar: ['calendar', 'threads-guide'] };
+const ROLE_ROUTES = { calendar: ['calendar', 'threads-guide', 'intern-ideas'] };
 
 // Planning fields kept per post in app_kv (key `serigama.contentmeta`, map of
 // content id -> fields) rather than as columns, so they work without a database
@@ -360,6 +361,10 @@ function App() {
   // The Threads guide button shows on the Threads calendar and on All accounts (when a Threads account exists).
   const hasThreads = accounts.some((a) => a.platform === 'threads');
   const showGuide = hasThreads && (allCalendar || (accounts.find((x) => x.id === accountId) || {}).platform === 'threads');
+  // The intern podcast Content Idea button shows on @serigama.intern's calendar and on All accounts.
+  const isIntern = (a) => a && a.platform === 'tiktok' && /^@?serigama\.intern$/i.test(String(a.handle || a.display_name || ''));
+  const internAcct = accounts.find(isIntern);
+  const showIdeas = !!internAcct && (allCalendar || internAcct.id === accountId);
   const accountTag = (c) => {
     const a = accounts.find((x) => x.id === accountOf(c));
     return a ? { id: a.id, label: acctLabel(a), color: accountColor(a.id, accounts) } : null;
@@ -422,9 +427,12 @@ function App() {
               scopeLabel=${allCalendar ? 'All accounts' : (() => { const a = accounts.find((x) => x.id === accountId); return a ? '@' + (a.handle || a.display_name) : ''; })()}
               onNew=${() => openNew()} onOpen=${openEdit} onNewOnDate=${(d) => openNew(d)} onReschedule=${rescheduleContent}
               onGuide=${showGuide ? () => navigate('threads-guide') : null}
+              onIdeas=${showIdeas ? () => navigate('intern-ideas') : null}
               onSync=${isCloud && realRole === 'owner' ? async () => { const r = await syncAllPlatforms(); await loadData(); return r; } : null} />`
           : page === 'threads-guide'
           ? html`<${ThreadsGuide} onBack=${() => navigate('calendar')} />`
+          : page === 'intern-ideas'
+          ? html`<${InternIdeas} onBack=${() => navigate('calendar')} />`
           : page === 'fundamental'
           ? html`<${Fundamental} contents=${contents} dataVersion=${dataVersion} onPlan=${(prefill) => openNew(null, prefill)} />`
           : page === 'overview'
@@ -462,7 +470,7 @@ function App() {
 // Small dialog to set/change the account password (works because the user is
 // already signed in — no email is sent, so it never hits the email rate limit).
 // Shown in place of a page this login's role can't open (supabase/team.sql).
-const PAGE_NAMES = { dashboard: 'Content Dashboard', calendar: 'Content Calendar', fundamental: 'Content Funnel', overview: 'Monthly Report', analytics: 'Post Performance', targets: 'Targets', team: 'Team', 'threads-guide': 'Threads guide' };
+const PAGE_NAMES = { dashboard: 'Content Dashboard', calendar: 'Content Calendar', fundamental: 'Content Funnel', overview: 'Monthly Report', analytics: 'Post Performance', targets: 'Targets', team: 'Team', 'threads-guide': 'Threads guide', 'intern-ideas': 'Content idea' };
 function NoAccess({ page, role, canCalendar, onCalendar }) {
   const name = PAGE_NAMES[page] || 'this page';
   return html`<div class="card no-access">

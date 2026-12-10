@@ -11,7 +11,7 @@ const DEFAULT_HOUR = 10; // time given to a backlog post dropped onto a day
 
 // accounts / accountTag are set only in the "All accounts" view: each post then
 // shows which account it belongs to, and there's an account filter + legend.
-export function Calendar({ contents, accounts = null, accountTag = null, scopeLabel = '', onNew, onOpen, onNewOnDate, onReschedule, onGuide = null, onSync = null }) {
+export function Calendar({ contents, accounts = null, accountTag = null, scopeLabel = '', onNew, onOpen, onNewOnDate, onReschedule, onGuide = null, onIdeas = null, onSync = null }) {
   // "Sync posts": pull new posts from TikTok / Instagram / Threads now (owner only).
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState(null);
@@ -121,6 +121,7 @@ export function Calendar({ contents, accounts = null, accountTag = null, scopeLa
       </div>
       <div class="page-actions">
         ${onGuide ? html`<button class="btn" onClick=${onGuide} title="How to be active on Threads, with examples">📘 Threads guide</button>` : ''}
+        ${onIdeas ? html`<button class="btn" onClick=${onIdeas} title="@serigama.intern podcast series: format, episode ideas and inspo">🎙️ Content idea</button>` : ''}
         ${onSync ? html`<button class="btn" onClick=${sync} disabled=${syncing} title="Pull new posts from TikTok, Instagram and Threads now (they also sync every morning at 6 AM)">${syncing ? 'Syncing…' : '🔄 Sync posts'}</button>` : ''}
         <button class="btn btn-gold" onClick=${onNew}><${Icon} name="plus" size=${15} /> Add content</button>
       </div>
