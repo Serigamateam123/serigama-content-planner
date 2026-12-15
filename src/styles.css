@@ -282,6 +282,17 @@ button { font-family: inherit; }
 .modal-head h3 { margin: 0; font-size: 17px; }
 .modal-body { padding: 20px 22px; }
 .modal-foot { padding: 16px 22px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+/* Background click: the form stays open, shakes, and its Save / Cancel buttons glow. */
+.modal-hint { margin: 12px 22px 0; padding: 8px 12px; border-radius: 8px; background: #fef3c7; color: #92400e; font-size: 13px; }
+@keyframes modal-shake-a { 0%,100% { transform: translateX(0); } 20%,60% { transform: translateX(-8px); } 40%,80% { transform: translateX(8px); } }
+@keyframes modal-shake-b { 0%,100% { transform: translateX(0); } 20%,60% { transform: translateX(-8px); } 40%,80% { transform: translateX(8px); } }
+@keyframes modal-glow-a { 0%,100% { box-shadow: none; } 50% { box-shadow: 0 0 0 4px rgba(245, 158, 11, .55); } }
+@keyframes modal-glow-b { 0%,100% { box-shadow: none; } 50% { box-shadow: 0 0 0 4px rgba(245, 158, 11, .55); } }
+.modal-nudge-a { animation: modal-shake-a .4s ease; }
+.modal-nudge-b { animation: modal-shake-b .4s ease; }
+.modal-nudge-a .modal-foot .btn:not(.btn-danger) { animation: modal-glow-a .8s ease 2; }
+.modal-nudge-b .modal-foot .btn:not(.btn-danger) { animation: modal-glow-b .8s ease 2; }
+@media (prefers-reduced-motion: reduce) { .modal-nudge-a, .modal-nudge-b { animation: none; } }
 .x-btn { border: 0; background: transparent; font-size: 20px; color: var(--muted); cursor: pointer; line-height: 1; }
 
 /* --- Forms -------------------------------------------------------------- */

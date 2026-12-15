@@ -1,5 +1,6 @@
 // Small shared UI building blocks used across screens.
 import { html } from '../lib/html.js';
+import { useState, useEffect } from 'preact/hooks';
 import { PLATFORM_LABEL, STATUS_LABEL } from '../lib/constants.js';
 
 const PATHS = {
@@ -61,10 +62,26 @@ export function Progress({ pct, color }) {
   return html`<div class="progress"><i style=${{ width: Math.max(2, pct) + '%', background: color || 'var(--blue-1)' }}></i></div>`;
 }
 
+// A form pop-up. Clicking the dark background never closes it (that used to throw away a
+// half-written script): it shakes the form and points at Save / Cancel instead. It closes only
+// through its own buttons. While it's open, reloading or closing the tab asks first.
 export function Modal({ title, onClose, children, footer }) {
+  const [nudge, setNudge] = useState(0);
+  useEffect(() => {
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, []);
+  useEffect(() => {
+    if (!nudge) return;
+    const t = setTimeout(() => setNudge(0), 2500);
+    return () => clearTimeout(t);
+  }, [nudge]);
+  const onBackdrop = (e) => { if (e.target === e.currentTarget) setNudge((n) => n + 1); };
   const stop = (e) => e.stopPropagation();
-  return html`<div class="overlay" onClick=${onClose}>
-    <div class="modal" onClick=${stop} role="dialog" aria-modal="true">
+  return html`<div class="overlay" onClick=${onBackdrop}>
+    <div class=${'modal' + (nudge ? (nudge % 2 ? ' modal-nudge-a' : ' modal-nudge-b') : '')} onClick=${stop} role="dialog" aria-modal="true">
+      ${nudge ? html`<div class="modal-hint" role="status">Click <strong>Save</strong> or <strong>Cancel</strong> to close this form.</div>` : null}
       <div class="modal-head">
         <h3>${title}</h3>
         <button class="x-btn" onClick=${onClose} aria-label="Close">×</button>
