@@ -57,7 +57,9 @@ export function initAccounts(accounts) {
   list = socialAccounts(accounts);
   // The primary account stays the oldest TikTok account (serigama.daily) whatever the
   // display order: its figures live under the plain `serigama.*` keys.
-  const oldestTikTok = list.filter((a) => a.platform === 'tiktok')[0];
+  // `list` is in display order (HQ first), so sort by age here.
+  const oldestTikTok = list.filter((a) => a.platform === 'tiktok')
+    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))[0];
   primaryId = oldestTikTok ? oldestTikTok.id : (list[0] ? list[0].id : null);
   let saved = null;
   try { saved = localStorage.getItem(ACTIVE_KEY); } catch (e) { /* not essential */ }
