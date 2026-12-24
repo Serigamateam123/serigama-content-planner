@@ -1,6 +1,6 @@
 import { html } from '../lib/html.js';
 import { useRemembered } from '../lib/remember.js';
-import { useState, useEffect } from 'preact/hooks';
+import { useState, useEffect, useRef } from 'preact/hooks';
 import { Kpi, Icon, Empty } from '../components/ui.js';
 import { TrendChart } from './TrendChart.js';
 import { TikTokConnect } from './TikTokConnect.js';
@@ -402,6 +402,7 @@ function IgPlayer({ post, onClose }) {
         <span style=${{ flex: 1, minWidth: 0 }}>
           <span style=${{ display: 'block', fontSize: '13px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${(post.title || '').split('\n')[0]}</span>
           ${post.published_at ? html`<span class="muted" style=${{ display: 'block', fontSize: '11px' }}>Posted ${myt(post.published_at)} (Malaysia time)${th ? html`<br />The time inside the post is US time (16 h behind)` : ''}</span>` : ''}
+          ${m && kind === 'reel' ? html`<span class="muted" style=${{ display: 'block', fontSize: '11px' }}>Press ▶ on the video to play it</span>` : ''}
         </span>
         <a href=${post.post_url} target="_blank" rel="noopener" class="btn btn-ghost btn-sm" style=${{ whiteSpace: 'nowrap' }}>Open in ${app} ↗</a>
         <button type="button" class="btn btn-ghost btn-sm" onClick=${onClose} aria-label="Close" style=${{ fontSize: '16px', lineHeight: 1 }}>✕</button>
@@ -1400,19 +1401,36 @@ function PostPlayer({ post, onClose }) {
 }
 
 // Plays a TikTok video inline via the official embed player (loaded only on open).
+// It starts by itself: TikTok's player autoplays muted, so once it's playing we ask it
+// to turn the sound on (developers.tiktok.com/doc/embed-player).
 function VideoModal({ video, onClose }) {
   const id = tiktokId(video);
+  const frame = useRef(null);
+  useEffect(() => {
+    let asked = false;
+    const onMsg = (e) => {
+      const win = frame.current && frame.current.contentWindow;
+      if (asked || !win || e.source !== win || e.origin !== 'https://www.tiktok.com') return;
+      if (e.data && e.data.type === 'onStateChange' && e.data.value === 1) { // 1 = playing
+        asked = true;
+        win.postMessage({ type: 'unMute', 'x-tiktok-player': true }, 'https://www.tiktok.com');
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
   const stop = (e) => e.stopPropagation();
   return html`<div class="overlay" onClick=${onClose}>
     <div class="video-modal" onClick=${stop}>
       <button class="x-btn video-x" onClick=${onClose} aria-label="Close">×</button>
       ${id
-        ? html`<iframe
-            src=${`https://www.tiktok.com/player/v1/${id}?rel=0&description=0&music_info=0`}
+        ? html`<iframe ref=${frame}
+            src=${`https://www.tiktok.com/player/v1/${id}?autoplay=1&rel=0&description=0&music_info=0`}
             title=${video.title || 'TikTok video'}
             allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             allowfullscreen
-            style=${{ width: '100%', height: '100%', border: 'none', borderRadius: '14px' }}></iframe>`
+            style=${{ width: '100%', height: '100%', border: 'none', borderRadius: '14px' }}></iframe>
+          ${video.post_url ? html`<a class="video-open" href=${video.post_url} target="_blank" rel="noopener">Not playing? Open in TikTok ↗</a>` : ''}`
         : html`<div style=${{ padding: '40px', color: '#fff', textAlign: 'center' }}>
             Couldn't find this video's id.
             ${video.post_url ? html`<div style=${{ marginTop: '10px' }}><a href=${video.post_url} target="_blank" rel="noopener" style=${{ color: 'var(--gold)' }}>Open on TikTok ↗</a></div>` : ''}

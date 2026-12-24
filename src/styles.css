@@ -363,6 +363,7 @@ button { font-family: inherit; }
 .play-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-right: 8px; padding: 0; border: none; border-radius: 50%; background: var(--blue-1); color: #fff; font-size: 9px; line-height: 1; cursor: pointer; vertical-align: middle; flex: none; }
 .play-btn:hover { background: var(--blue-2); }
 .video-modal { position: relative; width: min(340px, 92vw); height: min(78vh, 620px); background: #000; border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+.video-open { position: absolute; left: 0; right: 0; top: calc(100% + 8px); text-align: center; color: #fff; font-size: 13px; }
 .video-x { position: absolute; top: -14px; right: -14px; z-index: 3; background: #fff; box-shadow: var(--shadow-sm); }
 @media (max-width: 560px) { .video-x { top: 6px; right: 6px; } }
 
