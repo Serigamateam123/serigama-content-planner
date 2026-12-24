@@ -23,7 +23,7 @@ const NAV = [
 // role: 'owner' | 'full' | 'calendar' (supabase/team.sql). Everyone sees the whole
 // menu; pages their role can't open (`locked`) show a lock and open a "no access"
 // notice instead. Only the owner can connect accounts.
-export function Sidebar({ open = false, route, role = 'owner', locked = [], onNavigate, onNew, config, accounts, accountId, onSwitchAccount, calScope, onCalendarScope, session, isCloud, onSetPassword, onSignOut }) {
+export function Sidebar({ open = false, route, role = 'owner', locked = [], onNavigate, onNew, config, accounts, accountId, loading = false, onSwitchAccount, calScope, onCalendarScope, session, isCloud, onSetPassword, onSignOut }) {
   const nav = NAV;
   const isLocked = (id) => locked.includes(id);
   const canConnect = isCloud && role === 'owner';
@@ -68,7 +68,7 @@ export function Sidebar({ open = false, route, role = 'owner', locked = [], onNa
           <span class="nav-label">Account</span>
           <select value=${accountId || ''} onChange=${pickAccount}
             title=${current ? `${PLATFORM_NAME[current.platform]} account: @${current.handle || current.display_name}` : 'No account connected'}>
-            ${social.length ? '' : html`<option value="">No account connected</option>`}
+            ${social.length ? '' : html`<option value="">${loading ? 'Loading…' : 'No account connected'}</option>`}
             ${social.map((a) => html`<option value=${a.id}>@${a.handle || a.display_name} · ${PLATFORM_NAME[a.platform]}</option>`)}
             ${canConnect ? html`<option value=${ADD}>+ Add TikTok account…</option>` : ''}
             ${canConnect ? html`<option value=${ADD_IG}>+ Add Instagram account…</option>` : ''}

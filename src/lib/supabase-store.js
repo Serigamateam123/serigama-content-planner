@@ -6,6 +6,7 @@
 // so each signed-in user only ever sees their own data.
 
 import { createClient } from '@supabase/supabase-js';
+import { loadMetricRows, forgetMetrics } from './metrics-cache.js';
 
 export function makeSupabaseStore(url, anonKey) {
   const sb = createClient(url, anonKey);
@@ -43,15 +44,15 @@ export function makeSupabaseStore(url, anonKey) {
     await Promise.all(Array.from({ length: Math.min(6, pages) }, worker));
     return out.flat();
   }
-  // content_metrics (~1 row per video per day) is needed by both listContents (latest
-  // per video) and listMetricsHistory (all rows). Download it once per data load,
-  // with only the columns the screens use.
-  const METRIC_COLS = 'content_id,reach,impressions,views,likes,comments,shares,engagement,engagement_rate,source,fetched_at';
+  // content_metrics is needed by listContents (latest per video) and listMetricsHistory
+  // (all rows): read it once per data load (lib/metrics-cache.js).
   let metricsInFlight = null;
   function metricRowsOnce() {
     if (!metricsInFlight) {
-      metricsInFlight = fetchAllRows('content_metrics', METRIC_COLS, 'fetched_at').catch(() => []);
-      metricsInFlight.finally(() => setTimeout(() => { metricsInFlight = null; }, 3000));
+      const run = loadMetricRows(sb, `${userId}|${dataOwnerId || userId}`)
+        .catch((e) => { console.warn('[planner] could not load the numbers', e); return { rows: [], rest: null }; });
+      metricsInFlight = run;
+      run.then(() => setTimeout(() => { if (metricsInFlight === run) metricsInFlight = null; }, 3000));
     }
     return metricsInFlight;
   }
@@ -100,6 +101,8 @@ export function makeSupabaseStore(url, anonKey) {
     },
     async signOut() {
       await sb.auth.signOut();
+      await forgetMetrics();
+      metricsInFlight = null;
       userId = null;
       dataOwnerId = null;
       return { ok: true };
@@ -205,17 +208,24 @@ export function makeSupabaseStore(url, anonKey) {
     },
     async listMetricsHistory() {
       // Every snapshot row (not just the latest) so we can compute period deltas.
-      const rows = await metricRowsOnce();
-      return [...rows].sort((a, b) => (a.fetched_at < b.fetched_at ? -1 : a.fetched_at > b.fetched_at ? 1 : 0));
+      // Oldest first.
+      return (await metricRowsOnce()).rows;
     },
+    // When listMetricsHistory only had the last few days: a promise of every row
+    // (or of null if that failed). null when it already had everything.
+    async restOfMetrics() {
+      const { rest } = await metricRowsOnce();
+      return rest ? { rows: rest } : null;
+    },
+    withLatestMetrics: attachMetrics,
     async listContents() {
       // contents passed 1000 rows (Nov 2026: ~1,400 with serigama.hq), and PostgREST
       // caps one response at 1000 — so read it in pages too, or items go missing.
-      const [contents, metricRows] = await Promise.all([
+      const [contents, metrics] = await Promise.all([
         fetchAllRows('contents', '*', 'created_at'),
         metricRowsOnce(),
       ]);
-      return attachMetrics(contents, metricRows);
+      return attachMetrics(contents, metrics.rows);
     },
 
     // --- content ---
@@ -290,6 +300,7 @@ export function makeSupabaseStore(url, anonKey) {
         ...metrics,
       });
       if (error) throw error;
+      metricsInFlight = null; // the reload that follows must see it
       return { ok: true };
     },
 

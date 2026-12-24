@@ -117,6 +117,8 @@ function App() {
   const [modal, setModal] = useState(null); // { content, defaultDate, prefill } | null
   const [dataVersion, setDataVersion] = useState(0); // bumps after each load so KV-backed views re-read
   const [loadingData, setLoadingData] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false); // older numbers still downloading (first visit)
+  const loadSeq = useRef(0);
   const [pwModal, setPwModal] = useState(false); // "set password" dialog
   // { ownerId, role: 'owner' | 'full' | 'calendar', email } — whose plan this login sees.
   const [team, setTeam] = useState(null);
@@ -145,6 +147,7 @@ function App() {
   }, []);
 
   const loadData = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoadingData(true);
     // Team role first: it decides whose data this login works on.
     const ctx = isCloud && store.teamContext ? (await store.teamContext()) || { role: 'owner' } : { role: 'owner' };
@@ -161,7 +164,7 @@ function App() {
     setTeam(ctx);
     // Saved figures (app_kv → localStorage) download alongside the tables; nothing
     // below reads them until all of it has arrived.
-    const [, contents, accounts, accountStats, metricsHistory, studioMetrics, publishJobs] = await Promise.all([
+    const [, contents, accounts, accountStats, metricsHistory, studioMetrics, publishJobs, rest] = await Promise.all([
       syncKV(ctx.role),
       store.listContents(),
       store.listAccounts(),
@@ -169,6 +172,7 @@ function App() {
       store.listMetricsHistory(),
       store.listStudioMetrics(),
       store.listPublishJobs && ctx.role !== 'calendar' ? store.listPublishJobs() : [],
+      store.restOfMetrics ? store.restOfMetrics() : null,
     ]);
     const jobBy = new Map((publishJobs || []).filter((j) => j.status !== 'cancelled').map((j) => [j.content_id, j]));
     const studioBy = new Map((studioMetrics || []).map((s) => [String(s.external_id), s]));
@@ -223,6 +227,20 @@ function App() {
     setData({ contents: finalContents, accounts, accountStats, metricsHistory, studioMetrics });
     setDataVersion((v) => v + 1);
     setLoadingData(false);
+    // First visit on this browser: the page is up with recent numbers; add the rest when
+    // it arrives. Only the numbers change, so edits made meanwhile are kept.
+    if (seq !== loadSeq.current) return;
+    setHistoryLoading(!!rest);
+    if (rest) {
+      rest.rows.then((rows) => {
+        if (seq !== loadSeq.current) return; // a newer load took over
+        if (rows) {
+          setData((d) => ({ ...d, contents: store.withLatestMetrics(d.contents, rows), metricsHistory: rows }));
+          setDataVersion((v) => v + 1);
+        }
+        setHistoryLoading(false);
+      });
+    }
   }, []);
 
   useEffect(() => { if (session) loadData(); }, [session, loadData]);
@@ -386,6 +404,7 @@ function App() {
       config=${config}
       accounts=${accounts}
       accountId=${accountId}
+      loading=${isCloud && dataVersion === 0}
       onSwitchAccount=${closeNav(switchAccount)}
       calScope=${allCalendar ? 'all' : 'account'}
       onCalendarScope=${closeNav(pickCalendar)}
@@ -400,6 +419,8 @@ function App() {
         <span>✨ The planner was updated. Reload to use the latest version before you save anything.</span>
         <button class="btn btn-sm btn-gold" onClick=${() => location.reload()}>Reload</button>
       </div>` : ''}
+      ${isCloud && dataVersion === 0 ? html`<div class="load-bar" role="status">Loading your posts…</div>`
+        : historyLoading ? html`<div class="load-bar" role="status">Loading older numbers… some views and totals may look low for a few seconds.</div>` : ''}
       <div class="mobile-bar">
         <button class="mb-btn" onClick=${() => setNavOpen(true)} aria-label="Open menu"><${Icon} name="menu" size=${20} /></button>
         <div class="mb-title">
